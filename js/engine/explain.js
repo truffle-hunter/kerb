@@ -3,6 +3,7 @@
 import { bearingDeg, cardinal } from './geo.js';
 import { arrivalAt, twins } from './demand.js';
 import { status, isUsable } from './legal.js';
+import { demoteWhy } from './demote.js';
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 const kmText = (km) => `${km < 10 ? km.toFixed(1) : Math.round(km)} km`;
@@ -62,6 +63,12 @@ function parts(d) {
   return out;
 }
 
+// ADR 0023: a demoted stand is compared by why he moved it, not by its score
+function demotedLine(me, o, now) {
+  const name = o.stand.name === me.stand.name ? `The other ${o.stand.name} stand` : o.stand.name;
+  return { id: o.stand.id, name: o.stand.name, close: false, text: `${name}: ${demoteWhy(o.demoted, o.stand.id, now)}.` };
+}
+
 function versusLine(me, o, X) {
   const ratio = o.demand.score / me.demand.score;
   const word = ratio > 1 + X.same_demand ? 'more' : ratio < 1 - X.same_demand ? 'less' : 'about the same';
@@ -92,11 +99,15 @@ function atNowLine(r, nowTop, ctx) {
  * opts: {permit} as in Settings; {from} [lon, lat] for the compass direction; {nowTop} the top record judged at now
  * (ADR 0014's counterfactual), so the verdict can say when Kerb would have sent him elsewhere had it judged at now.
  */
-export function explain(recs, id, ctx, { permit = false, from = null, nowTop = null } = {}) {
+export function explain(recs, id, ctx, { permit = false, from = null, nowTop = null, now = null } = {}) {
   const r = recs.find((x) => x.stand.id === id);
   if (!r) return null;
   const X = ctx.params.explain, P = ctx.params.demand;
   const top = recs[0] === r;
+  // ADR 0023: first only because the original top (its place before the move, i, was 0) was demoted by his report
+  const ahead = top && !r.demoted ? recs.find((o) => o.demoted && o.demoted.i === 0) : null;
+  const best = ahead ? `Best demand for the distance, apart from ${ahead.stand.name}: ${demoteWhy(ahead.demoted, ahead.stand.id, now)}.`
+    : 'Best demand for the distance, of the stands you can legally use now.';
   const dir = from && r.stand.head ? ` ${cardinal(bearingDeg(from, r.stand.head))}` : '';
   const against = Math.round(100 * (1 - 1 / (1 + r.km / ctx.params.rank.k_km)));
   const m = r.km * 1000, far = m < 100 ? near(m) : kmText(r.km); // "30 m", never "0.0 km"
@@ -106,11 +117,11 @@ export function explain(recs, id, ctx, { permit = false, from = null, nowTop = n
   else if (!permit) lines.push('Airport permit stands are left out (permit off in Settings).');
   return {
     stand: r.stand, top, level: r.demand.level,
-    verdict: top ? `Best demand for the distance, of the stands you can legally use now.${atNowLine(r, nowTop, ctx)}` : `Kerb now suggests ${recs[0].stand.name}.`,
+    verdict: top ? `${best}${atNowLine(r, nowTop, ctx)}` : `Kerb now suggests ${recs[0].stand.name}.`,
     rows: demandRows(r.demand, P, X, ctx.params.catchment.radius_m),
     distance: { text: `${m < 20 ? far : r.approx ? `about ${far}${dir}` : `${far}${dir} by road`} · ${against < 5 ? 'distance barely counts' : `distance counts ${against}% against it`}` },
     arrival: r.byArrival ? { text: `Judged for when you'd get there, not now. Kerb guesses ${ctx.params.rank.drive_kmh} km/h door to door.` } : null,
     legal: { status: r.status, lines },
-    versus: recs.filter((o) => o !== r).map((o) => versusLine(r, o, X)),
+    versus: recs.filter((o) => o !== r).map((o) => (o.demoted ? demotedLine(r, o, now) : versusLine(r, o, X))),
   };
 }

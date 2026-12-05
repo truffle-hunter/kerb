@@ -13,6 +13,7 @@ import { initial as loggerInitial, step as loggerStep, deriveWaits, detectStand,
 import { deriveShifts, currentShift, activityOf, lastActivity, shiftDue, tagWaits, onShiftMinutes } from './engine/shift.js';
 import { toJSON, toCSV } from './engine/export.js';
 import { arrivalCheck, arrivalOption, arrivalState } from './engine/judge.js';
+import { demotions, lastReports } from './engine/demote.js';
 import { shadowOrder } from './engine/history.js';
 import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens, validArrival, mergeArrival } from './engine/backup.js';
 import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/tonight.js';
@@ -58,6 +59,7 @@ const S = {
   heading: null, mapView: 'kerb', // the rank map (ADR 0011): your heading, in memory only; Kerb or Area for the session
   why: null, renderedWhy: null, // "Why this rank?" (ADR 0013): {id} of the stand the open sheet explains
   tonight: null, renderedTonight: false, forecast: null, planOpens: [], tonightCard: null, toCome: null, // "Tonight" (ADR 0015)
+  reports: [], demoted: [], // ADR 0023: the last count of each join, and the demotions in force from his reports
   arrivalLog: [], // ADR 0022: arrival-judging records (Kerb's once-only switch-off, his own switch), beside the event log
   tripAsk: null, // ADR 0017: the fare the wait bar asks "long run (10 km+)?" about
 };
@@ -140,13 +142,15 @@ function recompute() {
   S.now = clockNow();
   S.ctx = { ...S.data, weather: S.weather, live: S.live };
   const km = S.km || fallbackKm(from());
-  const recs = recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: S.data.params.rank.n, ...arrivalOption(S.arrivalLog) });
+  // ADR 0023: a rank he left empty this shift, or counted at capacity, sits below the others shown (both calls see it)
+  S.demoted = demotions(S.waits, S.reports, S.byId, S.now, S.shift ? S.shift.start : null, S.data.params);
+  const recs = recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: S.data.params.rank.n, ...arrivalOption(S.arrivalLog), demote: S.demoted });
   const R = S.data.params.rank; // ADR 0022: the flag recommend resolved, logged at each join (recs[0] may not exist)
   S.byArrival = arrivalState(S.arrivalLog).on && R.arrival !== false && R.drive_kmh > 0;
   // ADR 0014: the pick Kerb would have made judging at now (for the Why sheet and the log), and the pick memo (the
   // logger's mode decides what counts: nothing while a wait is open, but an unanswered "Fare?" still records)
   S.nowTop = recs[0] && recs[0].byArrival
-    ? recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: 1, arrival: false })[0] || null : recs[0] || null;
+    ? recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: 1, arrival: false, demote: S.demoted })[0] || null : recs[0] || null;
   if (!pickHeld) {
     S.pick = nextPickMemo(S.pick, recs[0] ? { id: recs[0].stand.id, km: recs[0].km } : null,
       S.now, from(), S.nowTop ? S.nowTop.stand.id : null, { mode: S.logger.mode });
@@ -191,10 +195,13 @@ function snapshot(id, t = S.now) {
   // ADR 0022 §5: his history as a ±1 tie-break on the order shown, scored on the laptop only; never costs the wait
   let shadow = null;
   try { shadow = shadowOrder(order, S.waits); } catch (e) { setTimeout(() => { throw e; }); }
+  // ADR 0023 §5: the demotions in force, on the stands shown (`of` = the stand he reported, when it is the one beside)
+  const demoted = S.recs.filter((x) => x.demoted).map((x) => ({ id: x.stand.id, ...(x.demoted.id !== x.stand.id ? { of: x.demoted.id } : {}),
+    kind: x.demoted.kind, t: x.demoted.t, i: x.demoted.i }));
   return { demand_score: d.score, demand_level: d.level, reason: d.reason, rank_order: order,
     pick_id: m ? m.id : null, pick_km: m ? m.km : null, pick_t: m ? m.t.toISOString() : null, now_pick_id: m ? m.nowId : null,
     now_pick_differs: differs, drive_kmh: S.data.params.rank.drive_kmh, arrival: S.byArrival,
-    ...(shadow ? { shadow_order: shadow } : {}),
+    ...(shadow ? { shadow_order: shadow } : {}), ...(demoted.length ? { demoted } : {}),
     waves: S.byId[id] ? waveKeysAt(S.byId[id], new Date(t), S.ctx) : [], long, // ADR 0015: the waves this wait began inside
     ...(stamp ? { handoff: stamp } : {}) }; // ADR 0020: the hand-off to his nav app made since the last join
 }
@@ -242,6 +249,7 @@ function refreshLog() {
   S.shifts = deriveShifts(S.events);
   S.shift = currentShift(S.shifts);
   S.waits = tagWaits(deriveWaits(S.events), S.shifts);
+  S.reports = lastReports(S.events); // ADR 0023
   refreshTrip();
   checkArrival();
 }
@@ -484,7 +492,7 @@ const A = {
   discard(joinT) { // the one bar action that loses data: ignore it just after the bar changed (a double tap on Start lands here)
     if (joinT !== S.logger.joinT) { render(); return; } // ADR 0020: drawn for another wait
     if (performance.now() - (S.barChangedAt || 0) < 600) return;
-    feedLogger({ type: 'tap_discard', t: at() }); render();
+    feedLogger({ type: 'tap_discard', t: at() }); recompute(); render();
   },
   openStats() { S.view = 'stats'; render(); },
   async openCheck() {
@@ -522,17 +530,20 @@ const A = {
   review(type, wait, field, value) { // Log review: confirm / edit / void a finished wait (append-only, ADR 0005)
     record({ type, t: at().toISOString(), wait, source: 'review', ...(field ? { field, value } : {}) });
     refreshLog();
+    recompute(); // ADR 0023: an edit to or from left empty moves the pick at once
     render();
   },
   // ADR 0020: a bar's tap carries the wait it was drawn for; a tap drawn for another wait is ignored (a repaint shows
   // the bar that is true now)
-  fareIn(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare_in', t: at() }); render(); },
-  fare(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare', t: at() }); render(); },
-  left(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_left', t: at() }); render(); },
+  // ADR 0023: each recomputes, so a report or outcome moves the pick at once (plan review C2)
+  fareIn(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare_in', t: at() }); recompute(); render(); },
+  fare(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare', t: at() }); recompute(); render(); },
+  left(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_left', t: at() }); recompute(); render(); },
   report(delta, joinT) {
     if (joinT !== S.logger.joinT || S.logger.mode !== 'waiting') { render(); return; } // before S.cabsAhead changes
     S.cabsAhead = Math.max(0, (S.cabsAhead ?? (delta > 0 ? 0 : 1)) + delta);
     feedLogger({ type: 'report', cabsAhead: S.cabsAhead, t: at() });
+    recompute();
     render();
   },
   openPicker() {

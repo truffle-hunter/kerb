@@ -5,6 +5,7 @@ import { navUrl } from '../platform/nav.js';
 import { hhmm, dublinParts } from '../engine/time.js';
 import { backupDue } from '../engine/export.js';
 import { ownHistory, historyLine } from '../engine/history.js';
+import { demoteLine } from '../engine/demote.js';
 import { toCheck } from '../engine/stats.js';
 import { shiftSummary, onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { dwelling } from '../engine/logger.js';
@@ -60,7 +61,8 @@ function recBlock(S, A, from) {
   }
   const s = top.stand;
   const dir = s.head ? cardinal(bearingDeg(from, s.head)) : '';
-  const rep = S.lastReport && S.lastReport.stand === s.id && minutesAgo(S.lastReport.t, S.now) <= S.data.params.logger.report_fresh_min
+  // ADR 0023: when every stand shown is demoted the top pick is too; its reason replaces his last count, never both
+  const rep = top.demoted ? null : S.lastReport && S.lastReport.stand === s.id && minutesAgo(S.lastReport.t, S.now) <= S.data.params.logger.report_fresh_min
     ? `You saw ${S.lastReport.cabsAhead} cabs ahead · ${minutesAgo(S.lastReport.t, S.now)} min ago` : null;
   return h('section', { class: 'rec' },
     h('p', { class: 'lead' }, 'Head to'),
@@ -81,7 +83,8 @@ function recBlock(S, A, from) {
       h('span', { class: 'whycue', 'data-test': 'why-cue' }, 'Why?')),
     caution(S, s.id),
     hist(S, s.id, 'big hist', 'rec-history'),
-    rep ? h('p', { class: 'report', 'data-test': 'rec-report' }, rep) : null);
+    rep ? h('p', { class: 'report', 'data-test': 'rec-report' }, rep) : null,
+    top.demoted ? h('p', { class: 'report', 'data-test': 'rec-demoted' }, demoteLine(top.demoted, s.id, S.now)) : null);
 }
 
 /** Demand as three kerbstones (ADR 0009): filled ones are solid, so the level reads by count and shape, never colour
@@ -113,7 +116,9 @@ function restBlock(S, A) {
     S.storageOk ? null : h('p', { class: 'warn', 'data-test': 'storage-warning' }, "Logs can't be saved on this browser: waits you log are lost when Kerb closes."),
     S.recs.slice(1).map((r) => h('button', { class: 'alt', 'data-test': 'alt', 'data-stand': r.stand.id, onclick: () => A.detail(r.stand.id) },
       h('span', {}, r.stand.name), h('span', { class: 'km' }, fmtKm(r.km, r.approx)), h('span', { class: 'lvl' }, r.demand.level),
-      hist(S, r.stand.id, 'althist', 'alt-history'))),
+      hist(S, r.stand.id, 'althist', 'alt-history'),
+      // ADR 0023: why his report moved it down, in his words; its demand and level above are untouched
+      r.demoted ? h('p', { class: 'althist', 'data-test': 'alt-demoted' }, demoteLine(r.demoted, r.stand.id, S.now)) : null)),
     nextHour(S, A, next));
 }
 

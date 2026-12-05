@@ -92,8 +92,11 @@ export function score(stand, now, ctx, trig, at = null) {
  * Top stands to head for: recommendable, permit-gated, ranked by demand ÷ (1 + km / k). With `arrival` (ADR 0014;
  * default from params.rank) each stand is judged for when the driver would get there: usable now and at that moment,
  * its timed pulses read then. Each record carries `at`, that moment (or `now` when judged at now), and `byArrival`.
+ * `demote` (ADR 0023, from demotions() in demote.js): a pick that is, or stands beside, a demoted stand is marked
+ * `demoted: {…, i}` (i = its place before the move) and moved below the picks that are not; if every pick is demoted
+ * the order stands. Only the order of the picks shown changes: never a demand, a score or a level (ADR 0002).
  */
-export function recommend(stands, now, ctx, kmById, { permit = false, n = 3, arrival } = {}) {
+export function recommend(stands, now, ctx, kmById, { permit = false, n = 3, arrival, demote = [] } = {}) {
   const R = ctx.params.rank, P = ctx.params.demand;
   const byArrival = arrival ?? (R.arrival !== false && R.drive_kmh > 0);
   const cands = [];
@@ -118,11 +121,19 @@ export function recommend(stands, now, ctx, kmById, { permit = false, n = 3, arr
   // Alternatives must be different places: skip a stand on the same street within 300 m of one already picked
   // (Lansdowne Road has three stands; offering it three times gives the driver no choice).
   const picked = [];
+  const want = demote.length ? Math.max(n, R.n) : n; // a demoted pick makes room for the next one shown
   for (const r of out) {
-    if (picked.length >= n) break;
+    if (picked.length >= want) break;
     if (!picked.some((p) => twins(p.stand, r.stand))) picked.push(r);
   }
-  return picked;
+  if (!demote.length) return picked;
+  const known = demote.filter((d) => stands.some((s) => s.id === d.id));
+  picked.forEach((r, i) => {
+    const d = known.find((x) => x.id === r.stand.id) || known.find((x) => twins(stands.find((s) => s.id === x.id), r.stand));
+    if (d) r.demoted = { ...d, i };
+  });
+  const moved = picked.some((r) => !r.demoted) ? [...picked.filter((r) => !r.demoted), ...picked.filter((r) => r.demoted)] : picked;
+  return moved.slice(0, n);
 }
 
 /** Two stands on the same street within 300 m (Lansdowne Road has three): one place to a driver. */

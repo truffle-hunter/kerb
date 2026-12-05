@@ -36,7 +36,7 @@ function reasons(S, e, switchBtn) {
 /** The sheet for S.why.id. It stays on that stand when the recommendation changes, and offers the new top instead. */
 export function why(S, A, from) {
   const s = S.byId[S.why.id];
-  const e = explain(S.recs, s.id, S.ctx, { permit: S.settings.permit, from, nowTop: S.nowTop });
+  const e = explain(S.recs, s.id, S.ctx, { permit: S.settings.permit, from, nowTop: S.nowTop, now: S.now });
   const top = S.recs[0];
   const switchBtn = top && top.stand.id !== s.id
     ? h('button', { class: 'btn quiet', type: 'button', 'data-test': 'why-switch', onclick: () => A.openWhy(top.stand.id) }, `Why ${top.stand.name}?`)
