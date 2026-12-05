@@ -206,6 +206,7 @@ export function tonightSheet(S, A) {
       `Timetables out of date (they ran to ${m.timetable.to ? dayLabel(m.timetable.to) : 'an earlier date'}): trains, trams and ferries not shown`),
     m.entries.length ? h('ol', { class: 'tnrows' }, m.entries.map((e) => (e.type === 'quiet' ? quietRow(e, A) : waveRow(e, A))))
       : h('p', {}, 'Nothing scheduled for the rest of the night.'),
+    m.ferryNote ? h('p', { class: 'note', 'data-test': 'tonight-ferries' }, m.ferryNote) : null, // ADR 0019
     longButton(A), // ADR 0017
     h('p', { class: 'tnrain', 'data-test': 'tonight-rain' }, m.rain),
     h('dl', { class: 'tnfacts' },

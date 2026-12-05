@@ -333,7 +333,12 @@ export function tonightModel({ ctx, now, forecast, waits, shifts }) {
   ].sort((a, b) => (a.type === 'quiet' ? a.from : a.row.from) - (b.type === 'quiet' ? b.from : b.row.from));
   const rain = rainBand(forecast, w, now, params);
   const card = cardText(all, rain);
+  // ADR 0019: past the slot table's year no ferry is shown, and the sheet says why (plan review ruling 1).
+  const fto = ctx.triggers && ctx.triggers.ferries_to;
+  const ferryNote = fto && dublinParts(w.to).date > fto
+    ? `Ferries: ${fto.slice(0, 4)} slot times; ${+fto.slice(0, 4) + 1} not yet published by Dublin Port` : null;
   return {
+    ferryNote,
     title: `Tonight, ${dayLabel(w.date)}`, window: w, timetable, entries, rain: rain.text, card,
     cabs: stripText(spans(w.from, w.to, (t) => cabsOut(t, P)), false),
     tariff: stripText(spans(w.from, w.to, (t) => tariffBand(t, P)), true),

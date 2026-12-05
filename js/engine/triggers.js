@@ -1,5 +1,6 @@
 // What is coming in the next hour (spec §7.3). Returns Trigger = {t: Date, kind, label, place: [lon,lat]|null, weight}.
 import { dublinParts, dublinTime, addDays, hhmm } from './time.js';
+import { eventCurrent } from './legal.js';
 
 const MIN = 60000;
 
@@ -30,9 +31,10 @@ export function triggersAround(now, ctx, beforeMin = 60, afterMin = 60) {
     const t = Date.parse(it.t);
     if (inWin(t)) out.push({ t: new Date(t), kind: it.kind, label: it.label, place: it.place, weight: it.weight });
   }
+  const today = dublinParts(now).date;
   for (const e of (ctx.events && ctx.events.items) || []) {
     const t = Date.parse(e.end);
-    if (!inWin(t)) continue;
+    if (!inWin(t) || !eventCurrent(e, today, ctx)) continue;
     const approx = e.end_basis === 'published' || e.end_basis === 'curfew' ? '' : '~';
     out.push({ t: new Date(t), kind: 'event', label: `${e.label} lets out ${approx}${hhmm(new Date(t))}`,
       place: e.venue_point, weight: P.venue_weight[e.venue] ?? 0.3, venue: e.venue });

@@ -1,0 +1,70 @@
+No: 13 | 2026
+
+
+
+
+Ferry Services | Slot Times
+Dublin Port has issued slot times to RO/RO ferry sailings on regular scheduled services.
+Notwithstanding any requirement of COLREGS or any instruction given by VTS, the term slot time
+refers to the period of time allocated to enable a vessel to pass unhindered by other shipping traffic
+through the channel narrows delineated at the eastern end by Buoys No.7 & 8 and at the western end
+by Buoys No.9 & 10.
+
+                                                              P1       Channel
+                                                                                  Dublin Bay    Berth /
+         Vessel           Company        A/D    Berth     Slot Time Narrows Time                           From / To   Mon   Tue   Wed   Thu   Fri   Sat   Sun
+                                                                                    Buoy       unberth
+                                                            Status    Allocation
+        BORE SONG         Stena Line     A        52                00:30 - 00:35   00:20       01:00     BIRKENHEAD    X     X     X     X    X     X      X
+       JAMES JOYCE       Irish Ferries   D        49         YES    02:15 - 02:20   02:30       02:00      HOLYHEAD     X     X     X     X    X     X      X
+       STENA ESTRID       Stena Line     D        51         YES    02:30 - 02:35   02:45       02:15      HOLYHEAD     X     X     X     X    X     X      X
+        BORE SONG         Stena Line     D        52                04:45 - 04:50   05:00       04:30     BIRKENHEAD    X     X     X     X    X     X      X
+   STENA ADVENTURER       Stena Line     A        51         YES    05:10 - 05:15   05:00       05:30      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        A      26/27               05:20 - 05:25   05:10       05:45      LIVERPOOL    X     X     X     X    X     X
+          ULYSSES        Irish Ferries   A        49         YES    05:35 - 05:40   05:25       05:55      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        A      26/27               06:35 - 06:40   06:25       07:00      LIVERPOOL                                        X
+      DUBLIN SWIFT 2     Irish Ferries   D       51A                07:45 - 07:50   07:58       07:30      HOLYHEAD     X     X     X     X    X     X      X
+      DUBLIN SWIFT 1     Irish Ferries   D       51A                08:15 - 08:20   08:28       08:00      HOLYHEAD     X     X     X     X    X     X      X
+          ULYSSES        Irish Ferries   D        49         YES    08:20 - 08:25   08:35       08:05      HOLYHEAD     X     X     X     X    X     X      X
+   STENA ADVENTURER       Stena Line     D        51         YES    08:30 - 08:35   08:45       08:15      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        A        52                09:40 - 09:45   09:30       10:00       HEYSHAM           X     X     X    X     X
+        W.B. YEATS       Irish Ferries   A        49                10:55 - 11:00   10:45       11:15     CHERBOURG           X           X          X
+       JAMES JOYCE       Irish Ferries   A        49         YES    11:25 - 11:30   11:15       11:45      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        A        52                11:35 - 11:40   11:25       12:00       HEYSHAM                                         X
+       STENA ESTRID       Stena Line     A        51         YES    11:55 - 12:00   11:45       12:15      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        D      26/27               12:25 - 12:30   12:40       12:00      LIVERPOOL    X     X     X     X    X
+      DUBLIN SWIFT 2     Irish Ferries   A     49 / 51A             12:35 - 12:40   12:27       12:55      HOLYHEAD     X     X     X     X    X     X      X
+      DUBLIN SWIFT 1     Irish Ferries   A     49 / 51A             13:05 - 13:10   12:57       13:25      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        D        52                13:45 - 13:50   14:00       13:30       HEYSHAM     X     X     X     X    X     X
+      DUBLIN SWIFT 2     Irish Ferries   D     49 / 51A             14:05 - 14:10   14:18       13:50      HOLYHEAD     X     X     X     X    X     X      X
+     ISLE OF INISHEER    Irish Ferries   A       51A                14:10 - 14:15   14:00       14:30     CHERBOURG     X           X          X            X
+      DUBLIN SWIFT 1     Irish Ferries   D     49 / 51A             14:35 - 14:40   14:48       14:20      HOLYHEAD     X     X     X     X    X     X      X
+       JAMES JOYCE       Irish Ferries   D     49 / 51A      YES    14:45 - 14:50   15:00       14:30      HOLYHEAD     X     X     X     X    X     X      X
+       STENA ESTRID       Stena Line     D        51         YES    15:00 - 15:05   15:15       14:45      HOLYHEAD     X     X     X     X    X     X      X
+     STENA HIBERNIA       Stena Line     A        52                15:40 - 15:45   15:30       16:00     BIRKENHEAD    X     X     X     X    X     X
+        W.B. YEATS       Irish Ferries   D        49                16:45 - 16:50   17:00       16:30     CHERBOURG           X           X          X
+          ULYSSES        Irish Ferries   A        49         YES    17:05 - 17:10   16:55       17:25      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        A      26/27               17:35 - 17:40   17:25       18:00      LIVERPOOL          X     X     X    X     X
+   STENA ADVENTURER       Stena Line     A        51         YES    18:10 - 18:15   18:00       18:30      HOLYHEAD     X     X     X     X    X     X      X
+      DUBLIN SWIFT 2     Irish Ferries   A       51A                18:40 - 18:45   18:32       19:00      HOLYHEAD     X     X     X     X    X     X      X
+     ISLE OF INISHEER    Irish Ferries   D       51A                18:45 - 18:50   19:00       18:30     CHERBOURG     X           X          X            X
+      DUBLIN SWIFT 1     Irish Ferries   A       51A                19:10 - 19:15   19:02       19:30      HOLYHEAD     X     X     X     X    X     X      X
+     STENA HIBERNIA       Stena Line     D        52                19:30 - 19:35   19:45       19:15     BIRKENHEAD    X     X     X     X    X     X
+   STENA ADVENTURER       Stena Line     D        51         YES    20:45 - 20:50   21:00       20:30      HOLYHEAD     X     X     X     X    X     X      X
+          ULYSSES        Irish Ferries   D        49         YES    21:10 - 21:15   21:25       20:55      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        D      26/27               21:20 - 21:25   21:35       21:00      LIVERPOOL                                 X      X
+       JAMES JOYCE       Irish Ferries   A        49         YES    23:10 - 23:15   23:00       23:30      HOLYHEAD     X     X     X     X    X     X      X
+       STENA ESTRID       Stena Line     A        51         YES    23:25 - 23:30   23:15       23:45      HOLYHEAD     X     X     X     X    X     X      X
+         CLDN V/L            CLDN        D      26/27               23:50 - 23:55   00:05       23:30      LIVERPOOL    X
+         CLDN V/L            CLDN        D      26/27               00:19 - 00:24   00:34       23:59      LIVERPOOL          X     X     X    X
+
+
+
+
+Captain Michael McKenna | Harbour Master | 01 January 2026
+
+
+Masters, owners, agents, charterers, marinas, yacht clubs and recreational boaters should ensure that
+the contents of this notice are made known to the persons in charge of their vessels or craft. All
+notices to mariners can be found at www.dublinport.ie/information-centre/notice-to-mariners/
+

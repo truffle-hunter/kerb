@@ -1,0 +1,192 @@
+# Kerb's daily unattended refresh (ADR 0019). Published into the Pages repo by a full run of tools/deploy_pages.sh
+# in the source repository: edit it there, never here.
+# It rebuilds only data/triggers.json, data/events.json, data/meta.json, sw.js and the events list of record
+# (.github/kerb/events.csv); .github/kerb/guard.py fails the run on any other change. Everything it runs is in
+# .github/kerb/. A failure is a red run, which GitHub reports to the repository owner; nothing is sent to anyone else.
+# The last step turns a run red after publishing when the events list needs a hand session (recheck_events.py
+# --hand): a venue page gave no events, the add gate kept a 3Arena act out, a timed event within 14 days is on a
+# venue page but not in the list, the list has no event from today on, or it was last confirmed over 14 days ago.
+name: refresh
+
+on:
+  schedule:
+    - cron: '40 4 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  TZ: Europe/Dublin
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the published site
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Playwright Chromium (the smoke test)
+        run: |
+          python -m pip install --quiet playwright==1.63.0
+          python -m playwright install --with-deps chromium
+
+      - name: Today in Dublin, and what is published
+        run: |
+          D=$(TZ=Europe/Dublin date +%F)
+          {
+            echo "D=$D"
+            echo "SITE=https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+            echo "STAGE=$RUNNER_TEMP/stage"
+            echo "FLOOR=$(python -I -B -c 'import json; print(json.load(open("data/triggers.json"))["to"])')"
+          } >> "$GITHUB_ENV"
+          echo "## Kerb refresh, $D" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Download and check the timetables (TFI GTFS)
+        run: |
+          mkdir -p "$RUNNER_TEMP/gtfs"
+          for n in GTFS_Irish_Rail GTFS_LUAS; do
+            curl -fsS --retry 3 --retry-delay 20 --max-time 300 -A "kerb-refresh/1.0" -o "$RUNNER_TEMP/gtfs/$n.zip" \
+              "https://www.transportforireland.ie/transitData/Data/$n.zip"
+          done
+          ok=1
+          python -I -B .github/kerb/check_gtfs.py "$RUNNER_TEMP/gtfs" --floor "$FLOOR" --date "$D" > "$RUNNER_TEMP/gtfs.txt" || ok=0
+          cat "$RUNNER_TEMP/gtfs.txt"
+          { echo "### Timetables"; sed 's/^/- /' "$RUNNER_TEMP/gtfs.txt"; } >> "$GITHUB_STEP_SUMMARY"
+          if [ $ok = 0 ]; then
+            echo "::error::The new timetables were rejected (above); nothing was published."
+            exit 1
+          fi
+
+      - name: Re-check the events list (deterministic, no AI)
+        run: |
+          if python -I -B .github/kerb/recheck_events.py --csv .github/kerb/events.csv --out "$RUNNER_TEMP/events.csv" \
+               --pages "$RUNNER_TEMP/pages" --fetch --date "$D" --summary "$RUNNER_TEMP/events.md" \
+               --hand "$RUNNER_TEMP/events-hand.txt" \
+             && python -I -B .github/kerb/validate_events.py --csv "$RUNNER_TEMP/events.csv" \
+               --base-file .github/kerb/events.csv --date "$D"; then
+            echo "The re-checked events list is valid."
+          else
+            cp .github/kerb/events.csv "$RUNNER_TEMP/events.csv"
+            echo "- The re-check failed or its result did not validate: the list of record is kept as it was." >> "$RUNNER_TEMP/events.md"
+            echo "the events re-check failed or its result did not validate (see the run log)" >> "$RUNNER_TEMP/events-hand.txt"
+            echo "::warning::The events re-check failed; the list of record is kept unchanged and the timetables still refresh."
+          fi
+          { echo "### Events"; cat "$RUNNER_TEMP/events.md"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rebuild the dynamic data on a staged copy
+        run: |
+          mkdir -p "$STAGE"
+          rsync -a --exclude .git --exclude .github --exclude README.md --exclude .nojekyll ./ "$STAGE"/
+          python -I -B .github/kerb/refresh_dynamic.py "$STAGE" --date "$D" --gtfs-dir "$RUNNER_TEMP/gtfs" \
+            --events "$RUNNER_TEMP/events.csv" --ferry .github/kerb/ferry-slots-2026.txt
+          python -I -B - "$STAGE" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          t = json.load(open(sys.argv[1] + "/data/triggers.json"))
+          print("### Coverage")
+          print(f"- Trains, trams and ferries {t['from']} to {t['to']}; ferry slot times known to {t['ferries_to']}")
+          PY
+
+      - name: Smoke test the staged copy (real clock)
+        run: |
+          python -I -B -m http.server 8000 --bind 127.0.0.1 --directory "$STAGE" > /dev/null 2>&1 &
+          for i in $(seq 30); do curl -fsS -o /dev/null http://127.0.0.1:8000/ && break; sleep 1; done
+          python -I -B .github/kerb/smoke.py http://127.0.0.1:8000/
+
+      - name: Decide whether to publish
+        id: rule
+        run: |
+          python -I -B .github/kerb/publish_rule.py . "$STAGE" --events-old .github/kerb/events.csv \
+            --events-new "$RUNNER_TEMP/events.csv" | tee "$RUNNER_TEMP/rule.txt"
+          { echo "### Publish"; sed 's/^/- /' "$RUNNER_TEMP/rule.txt"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit and push the refreshed data
+        id: push
+        if: steps.rule.outputs.publish == 'true'
+        run: |
+          cp "$STAGE/data/triggers.json" "$STAGE/data/events.json" "$STAGE/data/meta.json" data/
+          cp "$STAGE/sw.js" sw.js
+          cp "$RUNNER_TEMP/events.csv" .github/kerb/events.csv
+          python -I -B .github/kerb/guard.py .
+          BUNDLE=$(python -I -B -c 'import json; print(json.load(open("data/meta.json"))["bundle_version"])')
+          echo "BUNDLE=$BUNDLE" >> "$GITHUB_ENV"
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "Refresh data for $D (bundle $BUNDLE)"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          git push -q origin HEAD:main
+
+      - name: Ask Pages to build
+        if: steps.rule.outputs.publish == 'true'
+        run: |
+          if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" 2>&1); then
+            echo "::error::Pages build request refused: $out"
+            exit 1
+          fi
+          echo "$out"
+
+      - name: Wait for the live site to serve the new data
+        if: steps.rule.outputs.publish == 'true'
+        run: |
+          for i in $(seq 40); do
+            live=$(curl -fsS --max-time 20 -A "kerb-refresh/1.0" "${SITE}data/meta.json?t=$(date +%s)" 2>/dev/null \
+              | python -I -B -c 'import json, sys; print(json.load(sys.stdin)["bundle_version"])' 2>/dev/null || true)
+            if [ "$live" = "$BUNDLE" ]; then echo "Live: bundle $BUNDLE"; exit 0; fi
+            sleep 15
+          done
+          echo "::error::The live site did not serve bundle $BUNDLE within 10 minutes."
+          exit 1
+
+      - name: Smoke test the live site
+        if: steps.rule.outputs.publish == 'true'
+        run: python -I -B .github/kerb/smoke.py "$SITE"
+
+      - name: Roll back this run's own commit
+        if: failure() && steps.push.outcome == 'success'
+        env:
+          SHA: ${{ steps.push.outputs.sha }}
+        run: |
+          git fetch -q origin main
+          if [ "$(git rev-parse origin/main)" != "$SHA" ]; then
+            echo "::error::main has moved past this run's commit $SHA, so it was not reverted. Check the live site by hand."
+            exit 1
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            revert --no-edit $SHA
+          git push -q origin HEAD:main
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" > /dev/null || echo "::error::Pages build request refused after the revert."
+          echo "- Rolled back: the refresh was published, then failed a live check, and $SHA was reverted." >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::The refresh failed after publishing; its commit $SHA was reverted."
+          exit 1
+
+      - name: Fail, after publishing, if the events list needs a hand session
+        run: |
+          python -I -B - "$D" "$RUNNER_TEMP/events-hand.txt" <<'PY'
+          import datetime as dt, json, sys
+          today = dt.date.fromisoformat(sys.argv[1])
+          updated = json.load(open("data/meta.json"))["events"]["updated"]
+          age = (today - dt.date.fromisoformat(updated)).days
+          hand = [h for h in open(sys.argv[2], encoding="utf-8").read().splitlines() if h]
+          if age > 14:
+              hand.insert(0, f"the events list was last confirmed {updated}, {age} days ago, so event stands read unknown")
+          for h in hand:
+              print(f"::error::Needs a hand session (docs/events-review.md): {h}")
+          if hand:
+              sys.exit(1)
+          print(f"Events list confirmed {updated} ({age} days ago); nothing needs a hand session.")
+          PY
