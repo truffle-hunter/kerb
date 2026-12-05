@@ -6,9 +6,16 @@
   (RDS fairs) never confirms anything.
 - Add (3Arena only): acts on the 3Arena page within 6 weeks with no row on that night, at most 10 a run, under the
   curated rule (time published = doors; end 23:00, a guess; the same note). Only while the gate is open: today's page
-  must show every listed 3Arena row from today on (at least one), so a parser that misreads the page adds nothing.
+  must show every listed 3Arena row from today on (at least one), and every date line on it must have been read
+  (ADR 0025 check d: an unread line closes the gate and goes to a hand session), so a parser that misreads the page
+  adds nothing. Doors outside 18:00-19:00, the only doors the 23:00 end has evidence for, are refused (check e).
+- A row whose source is not a venue listing is never fetched: it is listed as not checkable unattended (ADR 0025 §6).
 - Fails closed: a page that can't be fetched or gives no dated entries confirms and adds nothing.
 - Never deletes a row or changes its date, time, venue, label or end.
+
+The venues it reads are one registry, `LISTINGS` (ADR 0025 §5): for each venue the listing page, its reader, how a
+confirm matches the act's name, and the add rule or none. A later venue is a registry entry, a reader, a saved page and
+an expected file (tests/py/test_events_reproduce.py); `recheck()` itself names no venue.
 
 The parser reads only the venue listing formats seen on 2026-12-05 (tests/py/fixtures/events-2026-12-05):
 - 3Arena: the act's name, then lines "Sat 05 Dec 2026 – 6:30pm".
@@ -21,6 +28,7 @@ Run: python3 -I recheck_events.py --csv IN --out OUT --pages DIR --date D --summ
   --fetch downloads the pages into DIR (pages.json maps each URL to its file); without it DIR is read as saved.
 """
 import argparse
+import collections
 import csv
 import datetime as dt
 import html.parser
@@ -32,16 +40,12 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+from typing import Callable, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import validate_events as V  # noqa: E402
 
-VENUE_PAGES = {
-    "aviva": "https://www.transportforireland.ie/events/2026-events-at-the-aviva-stadium/",
-    "rds": "https://www.transportforireland.ie/events/2026-events-at-the-rds/",
-    "3arena": "https://www.transportforireland.ie/events/3-arena-dublin-2026-27-concerts-comedy-sport/",
-}
 ARENA_NOTE = "time published is doors; end assumed 23:00 (one setlist.fm example: 3Arena show on 1 Nov 2026 ended 23:15)"
 ARENA_END = "23:00"
 ADD_WINDOW_DAYS = 42
@@ -49,8 +53,6 @@ HAND_DAYS = 14  # a timed event missing from the list this close turns the unatt
 MAX_RANGE_DAYS = 31
 UA = "kerb-events/1.0"
 GATE_SHUT = "not added: the add gate is closed"
-NOT_ADDED = {"aviva": "Aviva rows are added by hand (the end depends on the sport)",
-             "rds": "RDS rows are added by hand (no hours published)"}
 
 M3 = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
 MF = "January|February|March|April|May|June|July|August|September|October|November|December"
@@ -149,7 +151,7 @@ def _arena(nodes, entries, rejects):
         elif not name:
             rejects.append(f"{text}: no act name before it")
         else:
-            entries.append(_entry(day, start, name))
+            entries.append(dict(_entry(day, start, name), line=text))  # check d counts each date line read
 
 
 def _aviva(nodes, entries, rejects):
@@ -219,7 +221,7 @@ def _rds(nodes, entries, rejects):
 def parse_page(html_text, venue):
     """The page's dated entries [{date, start|None, name}] and the date-like text it refused, with reasons."""
     entries, rejects = [], []
-    {"3arena": _arena, "aviva": _aviva, "rds": _rds}[venue](_nodes(html_text or ""), entries, rejects)
+    LISTINGS[venue].read(_nodes(html_text or ""), entries, rejects)
     return entries, rejects
 
 
@@ -232,21 +234,21 @@ def _act(label):
 
 
 def _on_page(row, entries):
+    """The row's date and start are on the page; at a venue whose listing names acts, under the row's act name too."""
+    act = LISTINGS[row["venue"]].act if row["venue"] in LISTINGS else None
     return any(e["date"] == row["date"] and e["start"] == row["start_local"]
-               and (row["venue"] != "3arena" or _norm(e["name"]) == _norm(_act(row["label"])))
+               and (act is None or _norm(e["name"]) == _norm(act(row["label"])))
                for e in entries or [])
 
 
-def page_venues(rows):
-    out = {url: venue for venue, url in VENUE_PAGES.items()}
-    for r in rows:
-        out.setdefault(r["source"], r["venue"])
-    return out
-
-
 def pages_for(rows, today):
-    """The venue listing pages, plus the source of every row dated today or later."""
-    return sorted(set(VENUE_PAGES.values()) | {r["source"] for r in rows if r["date"] >= today.isoformat()})
+    """The venue listing pages, and only those (ADR 0025 §6): a row whose source is another page is listed as not
+    checkable unattended, never read with a reader made for a listing. `rows` and `today` are kept for callers."""
+    return sorted(L.url for L in LISTINGS.values())
+
+
+def _cut(text, most=80):
+    return text if len(text) <= most else text[:most - 1] + "…"
 
 
 def fetch(urls, opener=urllib.request.urlopen, retries=2, pause=5):
@@ -274,17 +276,76 @@ def _arena_row(day, start, name, today, fieldnames):
     lon, lat = V.VENUES["3arena"]
     row = {"id": f"3arena-{day}-{start.replace(':', '')}", "venue": "3arena", "venue_lon": str(lon), "venue_lat": str(lat),
            "label": f"{name} (3Arena)", "date": day, "start_local": start, "end_local": ARENA_END, "end_basis": "guess",
-           "source": VENUE_PAGES["3arena"], "retrieved": today, "notes": ARENA_NOTE}
+           "source": LISTINGS["3arena"].url, "retrieved": today, "notes": ARENA_NOTE}
     return {k: row.get(k, "") for k in fieldnames}
 
 
+class Listing(NamedTuple):
+    """A venue listing page the re-check reads (ADR 0025 §5). A venue with an add rule also gives `starts`, the doors
+    its end rule has evidence for (check e), and `shape`, a pattern that finds each of the page's date lines (check d)."""
+    name: str  # as the gate and the label suffix say it
+    url: str  # the Transport for Ireland listing page
+    read: Callable  # reader(nodes, entries, rejects)
+    act: Optional[Callable]  # label -> the act name a confirm must find on the page; None: date and start only
+    add: Optional[Callable]  # the curated rule, (day, start, name, today, fieldnames) -> row; None: added by hand only
+    starts: Optional[tuple]  # (first, last) doors, "HH:MM", inclusive
+    shape: Optional[re.Pattern]
+    not_added: str  # why the run lists, not adds, this venue's events
+
+
+SHAPE_3ARENA = re.compile(rf"\b(?:{W3})[a-z]* \d{{1,2}} (?:{M3})[a-z]* \d{{4}}", re.I)
+LISTINGS = {
+    "3arena": Listing("3Arena", "https://www.transportforireland.ie/events/3-arena-dublin-2026-27-concerts-comedy-sport/",
+                      _arena, _act, _arena_row, ("18:00", "19:00"), SHAPE_3ARENA, ""),
+    "aviva": Listing("Aviva", "https://www.transportforireland.ie/events/2026-events-at-the-aviva-stadium/",
+                     _aviva, None, None, None, None, "Aviva rows are added by hand (the end depends on the sport)"),
+    "rds": Listing("RDS", "https://www.transportforireland.ie/events/2026-events-at-the-rds/",
+                   _rds, None, None, None, None, "RDS rows are added by hand (no hours published)"),
+}
+
+
+def unread(html_text, venue, entries):
+    """Check d (ADR 0025 §2d): the text of each date line the venue's `shape` finds on the page that gave no entry, in
+    page order. Empty for a venue without a shape (no add rule)."""
+    shape = LISTINGS[venue].shape
+    if shape is None:
+        return []
+    left = collections.Counter(e.get("line") for e in entries)
+    out = []
+    for _, text in _nodes(html_text or ""):
+        if shape.search(text):
+            if left[text]:
+                left[text] -= 1
+            else:
+                out.append(text)
+    return out
+
+
+def candidate(venue, entry, today, fieldnames):
+    """(row, None) for the row a page entry {date, start, name} would add, or (None, why) (ADR 0025 §2e): the venue has
+    no add rule, the validator refuses the row, or its doors are outside the range the venue's end rule has evidence
+    for. The validator speaks first."""
+    L = LISTINGS[venue]
+    if not L.add:
+        return None, L.not_added
+    row = L.add(entry["date"], entry["start"], entry["name"], today.isoformat(), fieldnames)
+    found = V._row_problems(row, today, is_new=True)
+    if found:
+        return None, "; ".join(found)
+    lo, hi = L.starts
+    if not lo <= entry["start"] <= hi:
+        return None, f"doors at {entry['start']}: the {row['end_local']} end has evidence only for doors {lo}–{hi}"
+    return row, None
+
+
 def recheck(rows, pages, today):
-    """Result {rows, confirmed, added, unconfirmed, unlisted: [(venue, date, name, reason)], failed_pages, add_gate,
-    rejects: {url: [text]}, hand: [reason]}. `pages` maps URL to page text, or None when it couldn't be fetched.
+    """Result {rows, confirmed, added, unconfirmed, uncheckable, unlisted: [(venue, date, name, reason)], failed_pages,
+    add_gate, rejects: {url: [text]}, hand: [reason]}. `pages` maps URL to page text, or None when it couldn't be fetched.
     `hand` lists what only a hand session can fix; the unattended run publishes, then goes red while it is not empty:
-    a page that gave no events, a closed add gate that kept a 3Arena act out, a timed event on a venue page but not in
-    the list within HAND_DAYS, and a list with no event from today on. (RDS fairs publish no hours: summary only.)"""
-    today_s, venues = today.isoformat(), page_venues(rows)
+    a page that gave no events, a date line on a venue page with an add rule that was not read (check d), a closed add
+    gate that kept a 3Arena act out, a timed event on a venue page but not in the list within HAND_DAYS, and a list
+    with no event from today on. (RDS fairs publish no hours: summary only.)"""
+    today_s, venues = today.isoformat(), {L.url: v for v, L in LISTINGS.items()}
     fieldnames = list(rows[0]) if rows else ["id", "venue", "venue_lon", "venue_lat", "label", "date", "start_local",
                                              "end_local", "end_basis", "source", "retrieved", "notes"]
     parsed, failed, rejects = {}, [], {}
@@ -306,22 +367,34 @@ def recheck(rows, pages, today):
                 unconfirmed.append(r["id"])
         out.append(r)
 
-    arena = VENUE_PAGES["3arena"]
-    known = [r for r in rows if r["venue"] == "3arena" and r["date"] >= today_s]
-    missing = [r["id"] for r in known if r["id"] not in confirmed]
-    if arena not in parsed:
-        gate = f"closed: the 3Arena page gave no events ({arena})"
-    elif not known:
-        gate = "closed: no listed 3Arena row from today on to reproduce, so a misread page can't be ruled out"
-    elif missing:
-        gate = f"closed: {', '.join(missing)} not on today's 3Arena page"
-    else:
-        gate = f"open: all {len(known)} listed 3Arena rows from today on are on today's page"
+    uncheckable = [r["id"] for r in rows if r["date"] >= today_s and r["source"] not in venues]
+    gates, unread_lines = {}, {}  # one per venue with an add rule
+    for venue, L in LISTINGS.items():
+        if not L.add:
+            continue
+        known = [r for r in rows if r["venue"] == venue and r["date"] >= today_s]
+        missing = [r["id"] for r in known if r["id"] not in confirmed]
+        unread_lines[venue] = unread(pages[L.url], venue, parsed[L.url]) if L.url in parsed else []
+        n = len(unread_lines[venue])
+        if L.url not in parsed:
+            gates[venue] = f"closed: the {L.name} page gave no events ({L.url})"
+        elif n == 1:
+            gates[venue] = f"closed: 1 date line on today's {L.name} page was not read"
+        elif n:
+            gates[venue] = f"closed: {n} date lines on today's {L.name} page were not read"
+        elif not known:
+            gates[venue] = f"closed: no listed {L.name} row from today on to reproduce, so a misread page can't be ruled out"
+        elif missing:
+            gates[venue] = f"closed: {', '.join(missing)} not on today's {L.name} page"
+        else:
+            gates[venue] = f"open: all {len(known)} listed {L.name} rows from today on are on today's page"
 
     last = (today + dt.timedelta(days=ADD_WINDOW_DAYS)).isoformat()
     soon = (today + dt.timedelta(days=HAND_DAYS)).isoformat()
     added, unlisted = [], []
     hand = [f"{url}: the page gave no events, so none of its rows were confirmed" for url in failed]
+    hand += [f"{venue}: date line '{_cut(t)}' on the venue page was not read (save the page as a dated fixture before "
+             f"changing the reader)" for venue, lines in unread_lines.items() for t in lines]
     for url, entries in sorted(parsed.items()):
         venue = venues[url]
         for d, s, n in sorted({(e["date"], e["start"] or "", e["name"]) for e in entries if today_s <= e["date"] <= last}):
@@ -330,22 +403,22 @@ def recheck(rows, pages, today):
                 if s and (d <= soon or why == GATE_SHUT):
                     hand.append(f"{venue} {d} {s} {n}: on the venue page, not in the list ({why})")
             listed = [r for r in out + added if r["venue"] == venue and r["date"] == d]
-            if venue != "3arena":
+            L = LISTINGS[venue]
+            if not L.add:
                 if not listed:
-                    skip(NOT_ADDED.get(venue, "not added unattended"))
+                    skip(L.not_added)
                 continue
             if not s or any(r["start_local"] == s for r in listed):
                 continue
             if listed:
                 skip(f"listed at {listed[0]['start_local']}; page says {s}")
                 continue
-            if not gate.startswith("open"):
+            if not gates[venue].startswith("open"):
                 skip(GATE_SHUT)
                 continue
-            row = _arena_row(d, s, n, today_s, fieldnames)
-            found = V._row_problems(row, today, is_new=True)
-            if found:
-                skip("; ".join(found))
+            row, why = candidate(venue, {"date": d, "start": s, "name": n}, today, fieldnames)
+            if why:
+                skip(why)
             elif len(added) >= V.MAX_ADDED:
                 skip(f"over the {V.MAX_ADDED}-row cap for one run")
             else:
@@ -353,7 +426,8 @@ def recheck(rows, pages, today):
     if not any(r["date"] >= today_s for r in out + added):
         hand.append("the events list has no event from today on: every event stand reads unknown")
     return {"rows": out + added, "confirmed": confirmed, "added": [r["id"] for r in added], "unconfirmed": unconfirmed,
-            "unlisted": unlisted, "failed_pages": failed, "add_gate": gate, "rejects": rejects, "hand": hand}
+            "uncheckable": uncheckable, "unlisted": unlisted, "failed_pages": failed, "add_gate": "; ".join(gates.values()), "rejects": rejects,
+            "hand": hand}
 
 
 def read_csv(blob):
@@ -379,6 +453,8 @@ def summary(res, today):
              f"- Add gate: {res['add_gate']}",
              f"- Unconfirmed, dated today or later (they stop counting 14 days after their last check): "
              f"{len(res['unconfirmed'])} ({ids(res['unconfirmed'])})",
+             f"- Not checkable unattended (source is not a venue listing the re-check reads; it goes stale 14 days after "
+             f"its last hand check): {len(res['uncheckable'])} ({ids(res['uncheckable'])})",
              f"- On a page but not listed, for a hand session: {len(res['unlisted'])}"]
     lines += [f"  - {v} {d} {n}: {why}" for v, d, n, why in res["unlisted"]]
     lines += [f"- Needs a hand session (the run goes red after publishing): {len(res['hand'])}"]
