@@ -112,10 +112,15 @@ export function recommend(stands, now, ctx, kmById, { permit = false, n = 3, arr
   // one trigger fetch per glance, the look-ahead widened by the longest drive among the candidates (ruling 2.2)
   const ahead = cands.reduce((m, c) => Math.max(m, (c.at - now) / MIN), 0);
   const trig = triggersAround(now, ctx, P.kernel_end_min, (P.kernel_lead_min ?? 60) + Math.ceil(ahead));
+  // ADR 0028: beyond event_reach_km a let-out still shows in a stand's demand but does not rank it (absent: no reach)
+  const reach = R.event_reach_km, local = reach == null ? null : trig.filter((t) => t.kind !== 'event');
   const out = [];
   for (const { s, st, km, approx, at } of cands) {
     const d = score(s, now, ctx, trig, byArrival ? at : null);
-    out.push({ stand: s, km, approx, status: st, at, byArrival, demand: d, rankScore: d.score / (1 + km / R.k_km) });
+    const far = reach != null && km > reach && d.detail.triggers.some((t) => t.kind === 'event');
+    const ranked = far ? score(s, now, ctx, local, byArrival ? at : null).score : d.score;
+    out.push({ stand: s, km, approx, status: st, at, byArrival, demand: d, rankScore: ranked / (1 + km / R.k_km),
+      ...(far ? { eventUnranked: true } : {}) });
   }
   out.sort((a, b) => b.rankScore - a.rankScore);
   // Alternatives must be different places: skip a stand on the same street within 300 m of one already picked
@@ -135,6 +140,14 @@ export function recommend(stands, now, ctx, kmById, { permit = false, n = 3, arr
   const moved = picked.some((r) => !r.demoted) ? [...picked.filter((r) => !r.demoted), ...picked.filter((r) => r.demoted)] : picked;
   return moved.slice(0, n);
 }
+
+/** ADR 0028: the record's reason is a let-out that did not rank it (he is beyond event_reach_km). */
+export function unrankedLetOut(r) {
+  return !!r.eventUnranked && r.demand.detail.triggers.some((t) => t.kind === 'event' && t.label === r.demand.reason);
+}
+
+/** The reason line as the glance shows it: a let-out that did not rank the stand says so (ADR 0028). */
+export const reasonText = (r) => (unrankedLetOut(r) ? `${r.demand.reason} · not ranked from here (guess)` : r.demand.reason);
 
 /** Two stands on the same street within 300 m (Lansdowne Road has three): one place to a driver. */
 export function twins(a, b) {

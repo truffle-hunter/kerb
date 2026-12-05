@@ -1,6 +1,6 @@
 // Rank detail (spec §8): status now, the law's words, how sure the placement is, overflow, disagreements, map.
 import { h, iconButton, legalLine, fmtKm } from './dom.js';
-import { status } from '../engine/legal.js';
+import { status, notesFor, noteLine } from '../engine/legal.js';
 import { navUrl } from '../platform/nav.js';
 import { ownHistory, historyLine, fewLine, rangeLine } from '../engine/history.js';
 import { caption, ariaLabel } from './mapscene.js';
@@ -49,7 +49,7 @@ export function detail(S, A, id, parts) {
   const st = status(s, S.now, S.ctx);
   const km = S.km && S.km[id];
   const chain = (S.data.chains || []).find((c) => c.main === id || c.overflow.includes(id));
-  const rules = (S.data.rules || []).filter((r) => r.stands.includes(id));
+  const rules = notesFor(s, S.now, S.data.rules); // ADR 0028: a Garda closure only in the week up to its day
   const placement = s.tier
     ? `${TIER[s.tier] || 'not placed'} (tier ${s.tier}), ±${Math.round(s.uncertainty_m || 0)} m.`
     : s.kind === 'noncouncil' ? `Position from ${s.confidence || 'unverified'} source; owner: ${s.owner || 'unknown'}.` : 'Not placed on the map yet.';
@@ -88,7 +88,7 @@ export function detail(S, A, id, parts) {
         return h('li', {}, `${cid === chain.main ? 'Main' : 'Overflow'}: ${cs ? cs.name : cid} (${cs ? legalLine(status(cs, S.now, S.ctx)) : 'unknown'})`);
       }))] : null,
       rules.length || (s.notes || []).length ? [h('h3', {}, 'Known changes and notes'),
-        h('ul', {}, [...rules.map((r) => h('li', {}, r.note)), ...(s.notes || []).map((n) => h('li', {}, n))])] : null,
+        h('ul', {}, [...rules.map((r) => h('li', {}, noteLine(r))), ...(s.notes || []).map((n) => h('li', {}, n))])] : null,
       (s.disagreements || []).length ? [h('h3', {}, `Disagreements on record (${s.disagreements.length})`),
         h('ul', {}, s.disagreements.map((d) => h('li', {}, `${d.category.replace(/_/g, ' ')}: ${d.summary} (${d.status})`)))] : null,
       s.source ? h('p', { class: 'note' }, `Source: ${s.source}`) : null,

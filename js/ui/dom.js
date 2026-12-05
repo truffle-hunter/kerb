@@ -38,6 +38,7 @@ export function legalLine(st) {
     case 'event_inactive': return 'Event stand, no event on';
     case 'event_unknown': return 'Event stand, event status unknown';
     case 'suspended': return 'Suspended';
+    case 'garda_closed': return `Closed by Garda plan from ${hhmm(st.from)}`; // ADR 0028: no end is published
     case 'unconfirmed': return 'Legal status unconfirmed';
     default: return st.why;
   }

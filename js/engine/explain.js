@@ -30,7 +30,7 @@ function percents(values) {
 }
 
 /** What the demand guess is made of: one row per part, largest first, small parts folded into one row at the end. */
-function demandRows(d, P, X, radius) {
+function demandRows(d, P, X, radius, farKm = null) {
   const D = d.detail, C = D.counts;
   const rows = [{ key: 'time', label: D.when, note: `a ${D.base < X.quiet ? 'quiet' : D.base < X.busy ? 'steady' : 'busy'} time of the week`, value: D.time }];
   const dayNote = D.night ? null : `counted at ${Math.round(P.pub_day_factor * 100)}% before ${P.night_hours[0]}:00`;
@@ -39,7 +39,8 @@ function demandRows(d, P, X, radius) {
     if (n > 0) rows.push({ key, label: `${count(n, one, many)} within ${radius} m`, note, value: D.catch[key] });
   }
   D.triggers.forEach((t, i) => rows.push({ key: `trigger${i}`, label: t.label, value: t.value,
-    note: CITYWIDE.has(t.kind) ? 'city-wide, scaled by the pubs here' : `${near(t.distM)} away` }));
+    note: t.kind === 'event' && farKm != null ? `not counted from ${kmText(farKm)} away (guess)` // ADR 0028: beyond the reach
+      : CITYWIDE.has(t.kind) ? 'city-wide, scaled by the pubs here' : `${near(t.distM)} away` }));
   if (D.rain) rows.push({ key: 'rain', label: D.rain.label, note: `adds ${Math.round(P.kind_weight.rain * 100)}% to everything else`, value: D.rain.value });
 
   const total = sum(rows.map((r) => r.value));
@@ -83,6 +84,7 @@ function versusLine(me, o, X) {
   const dist = Math.abs(dm) < X.same_dist_m ? 'about as far' : `${gapText(Math.abs(dm))} ${dm > 0 ? 'further' : 'nearer'}`;
   const close = Math.min(o.rankScore, me.rankScore) >= X.close_call * Math.max(o.rankScore, me.rankScore);
   const name = o.stand.name === me.stand.name ? `The other ${o.stand.name} stand` : o.stand.name; // two picks can share a street name
+  if (o.eventUnranked && word !== 'less') why = " (its let-out isn't counted from here, guess)"; // ADR 0028
   return { id: o.stand.id, name: o.stand.name, close, text: `${name}: ${word} demand${why}, ${dist}.${close ? ' Close call.' : ''}` };
 }
 
@@ -118,7 +120,7 @@ export function explain(recs, id, ctx, { permit = false, from = null, nowTop = n
   return {
     stand: r.stand, top, level: r.demand.level,
     verdict: top ? `${best}${atNowLine(r, nowTop, ctx)}` : `Kerb now suggests ${recs[0].stand.name}.`,
-    rows: demandRows(r.demand, P, X, ctx.params.catchment.radius_m),
+    rows: demandRows(r.demand, P, X, ctx.params.catchment.radius_m, r.eventUnranked ? r.km : null),
     distance: { text: `${m < 20 ? far : r.approx ? `about ${far}${dir}` : `${far}${dir} by road`} · ${against < 5 ? 'distance barely counts' : `distance counts ${against}% against it`}` },
     arrival: r.byArrival ? { text: `Judged for when you'd get there, not now. Kerb guesses ${ctx.params.rank.drive_kmh} km/h door to door.` } : null,
     legal: { status: r.status, lines },

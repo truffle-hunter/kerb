@@ -6,6 +6,8 @@ import { hhmm, dublinParts } from '../engine/time.js';
 import { backupDue } from '../engine/export.js';
 import { ownHistory, historyLine } from '../engine/history.js';
 import { demoteLine } from '../engine/demote.js';
+import { reasonText } from '../engine/demand.js';
+import { gardaToday } from '../engine/legal.js';
 import { toCheck } from '../engine/stats.js';
 import { shiftSummary, onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { dwelling } from '../engine/logger.js';
@@ -76,12 +78,12 @@ function recBlock(S, A, from) {
         onclick: () => A.go(s.id, 'glance') }, 'Go')),
     h('p', { class: 'big dim', 'data-test': 'rec-legal' }, legalLine(top.status)),
     // ADR 0013: the reason line is the discreet way into "Why this rank?" (not while the first-run sheet is up)
-    S.firstRun ? h('p', { class: 'big dim', 'data-test': 'rec-reason' }, top.demand.reason)
-      : h('button', { class: 'whyopen', type: 'button', 'data-test': 'why-open', 'aria-label': `Why this rank? ${top.demand.reason}`,
+    S.firstRun ? h('p', { class: 'big dim', 'data-test': 'rec-reason' }, reasonText(top)) // ADR 0028: names a let-out that didn't rank it
+      : h('button', { class: 'whyopen', type: 'button', 'data-test': 'why-open', 'aria-label': `Why this rank? ${reasonText(top)}`,
         'aria-haspopup': 'dialog', onclick: () => A.openWhy() },
-      h('span', { class: 'big dim', 'data-test': 'rec-reason' }, top.demand.reason), ' · ',
+      h('span', { class: 'big dim', 'data-test': 'rec-reason' }, reasonText(top)), ' · ',
       h('span', { class: 'whycue', 'data-test': 'why-cue' }, 'Why?')),
-    caution(S, s.id),
+    caution(S, s),
     hist(S, s.id, 'big hist', 'rec-history'),
     rep ? h('p', { class: 'report', 'data-test': 'rec-report' }, rep) : null,
     top.demoted ? h('p', { class: 'report', 'data-test': 'rec-demoted' }, demoteLine(top.demoted, s.id, S.now)) : null);
@@ -102,8 +104,11 @@ function hist(S, id, cls, test) {
 }
 
 const CAUTION_ORDER = ['relocation_note', 'works_note', 'capacity_note', 'access_note'];
-function caution(S, id) {
-  const r = (S.data.rules || []).filter((x) => x.stands.includes(id) && x.kind !== 'suspension')
+function caution(S, s) {
+  // ADR 0028: a Garda closure later today comes first; on any other day its own note never shows here
+  const g = gardaToday(s, S.now, S.data);
+  if (g) return h('p', { class: 'big caution', 'data-test': 'rec-caution' }, g.line);
+  const r = (S.data.rules || []).filter((x) => x.stands.includes(s.id) && x.kind !== 'suspension' && x.kind !== 'garda_closure')
     .sort((a, b) => CAUTION_ORDER.indexOf(a.kind) - CAUTION_ORDER.indexOf(b.kind))[0];
   return r ? h('p', { class: 'big caution', 'data-test': 'rec-caution' }, r.short) : null;
 }

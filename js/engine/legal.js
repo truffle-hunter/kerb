@@ -67,10 +67,46 @@ function eventStatus(hours, now, ctx) {
   };
 }
 
+/** ADR 0028: the Garda closure in force at `now` for this stand, from its published start to the event's end +
+ * event_after_min (the end of its Dublin date when the event isn't listed), or null. The Garda publishes no reopening
+ * time, so the end is Kerb's own window and is never shown. */
+export function gardaClosure(stand, now, ctx) {
+  for (const rule of ctx.rules || []) {
+    if (rule.kind !== 'garda_closure' || !rule.stands.includes(stand.id)) continue;
+    const from = new Date(rule.from);
+    const e = ((ctx.events && ctx.events.items) || []).find((x) => x.id === rule.event);
+    const end = e ? new Date(Date.parse(e.end) + ctx.params.legal.event_after_min * MIN) : dublinTime(addDays(rule.date, 1), '00:00');
+    if (from <= now && now < end) return { rule, from, end };
+  }
+  return null;
+}
+
+/** ADR 0028: a Garda closure dated today whose start is still ahead, for the glance's caution; else null. */
+export function gardaToday(stand, now, ctx) {
+  const today = dublinParts(now).date;
+  const rule = (ctx.rules || []).find((r) => r.kind === 'garda_closure' && r.stands.includes(stand.id)
+    && r.date === today && now < new Date(r.from));
+  if (!rule) return null;
+  const from = new Date(rule.from);
+  return { rule, from, line: `Garda closes this street from ${hhmm(from)}` };
+}
+
+/** The rules a stand's detail lists: a Garda closure only from 7 days before its date through the date (ADR 0028). */
+export function notesFor(stand, now, rules) {
+  const today = dublinParts(now).date;
+  return (rules || []).filter((r) => r.stands.includes(stand.id)
+    && (r.kind !== 'garda_closure' || (daysBetween(today, r.date) >= 0 && daysBetween(today, r.date) <= 7)));
+}
+
+/** A detail note's text: a Garda closure names its day, so it never reads as a standing closure. */
+export const noteLine = (r) => (r.kind === 'garda_closure' ? `${dMon(r.date)}: ${r.note}` : r.note);
+
 /** {state, until: Date|null, why} — see spec §7.1 for the states. */
 export function status(stand, now, ctx) {
   const s = suspension(stand, now, ctx.rules || []);
   if (s) return { state: 'suspended', until: s.to ? dublinTime(addDays(s.to, 1), '00:00') : null, why: s.note };
+  const g = gardaClosure(stand, now, ctx);
+  if (g) return { state: 'garda_closed', until: g.end, from: g.from, why: g.rule.note };
   if (stand.kind === 'county') {
     return { state: 'unconfirmed', until: null, why: '2002 Garda bye-law; whether it is still in force is unconfirmed (OQ1)' };
   }
