@@ -70,7 +70,8 @@ function recBlock(S, A, from) {
       h('p', { class: 'big demand', 'data-test': 'rec-demand' }, // "likely: high" stays together: the level word never stands alone
         'Demand ', h('span', { class: 'nowrap' }, 'likely: ', h('b', {}, top.demand.level))),
       h('p', { class: 'big', 'data-test': 'rec-km' }, `${fmtKm(top.km, top.approx)} ${dir}`.trim()),
-      h('a', { class: 'go', 'data-test': 'btn-go', href: navUrl(S.settings.nav, s.head, s.name), target: '_blank', rel: 'noopener' }, 'Go')),
+      h('a', { class: 'go', 'data-test': 'btn-go', href: navUrl(S.settings.nav, s.head, s.name), target: '_blank', rel: 'noopener',
+        onclick: () => A.go(s.id, 'glance') }, 'Go')),
     h('p', { class: 'big dim', 'data-test': 'rec-legal' }, legalLine(top.status)),
     // ADR 0013: the reason line is the discreet way into "Why this rank?" (not while the first-run sheet is up)
     S.firstRun ? h('p', { class: 'big dim', 'data-test': 'rec-reason' }, top.demand.reason)
@@ -161,26 +162,26 @@ export function loggerBar(S, A) {
     return h('footer', { class: `bar${S.tripAsk ? ' asking' : ''}`, 'data-test': 'wait-bar' }, // ADR 0017: asking gets the picker's cap
       h('p', { class: 'q', 'data-test': 'wait-timer' }, `${lead}, `, h('b', { class: 'nowrap' }, `${mins} min`)),
       h('span', { class: 'stepper', 'data-test': 'cabs-stepper' },
-        h('button', { class: 'btn', 'aria-label': 'One fewer cab ahead', onclick: () => A.report(-1) }, '−'),
+        h('button', { class: 'btn', 'aria-label': 'One fewer cab ahead', onclick: () => A.report(-1, L.joinT) }, '−'),
         h('output', { 'aria-label': 'Cabs ahead of you' }, S.cabsAhead == null ? '?' : String(S.cabsAhead)),
-        h('button', { class: 'btn', 'aria-label': 'One more cab ahead', onclick: () => A.report(1) }, '+'),
+        h('button', { class: 'btn', 'aria-label': 'One more cab ahead', onclick: () => A.report(1, L.joinT) }, '+'),
         h('span', { class: 'note' }, 'cabs ahead')),
-      h('button', { class: 'btn primary', 'data-test': 'btn-fare', onclick: A.fareIn }, 'Fare'),
-      h('button', { class: 'btn tall', 'data-test': 'btn-left', onclick: A.left }, 'Left empty'),
+      h('button', { class: 'btn primary', 'data-test': 'btn-fare', onclick: () => A.fareIn(L.joinT) }, 'Fare'),
+      h('button', { class: 'btn tall', 'data-test': 'btn-left', onclick: () => A.left(L.joinT) }, 'Left empty'),
       quiet( // "Choose rank" takes the "Other stand" slot: a wait with no rank has nothing to switch from
         L.stand == null ? h('button', { class: 'btn quiet', 'data-test': 'btn-choose', onclick: A.openPicker }, 'Choose rank')
           : canSwitch ? h('button', { class: 'btn quiet', 'data-test': 'btn-switch', onclick: A.switchStand }, 'Other stand') : null,
-        h('button', { class: 'btn quiet', 'data-test': 'btn-discard', onclick: A.discard }, 'Not a rank wait')),
+        h('button', { class: 'btn quiet', 'data-test': 'btn-discard', onclick: () => A.discard(L.joinT) }, 'Not a rank wait')),
       tripLine(S, A));
   }
   if (L.mode === 'outcome') {
     const mins = L.departAt && L.joinedAt ? Math.round((L.departAt - L.joinedAt) / 60000) : null;
     return h('footer', { class: 'bar', 'data-test': 'outcome-bar' },
       h('p', { class: 'q' }, `Left ${standName(S, L.stand)}${L.departAt ? ` at ${hhmm(L.departAt)}` : ''}${mins != null ? ` after ${mins} min` : ''}. Fare?`),
-      h('button', { class: 'btn primary', 'data-test': 'btn-fare', onclick: A.fare }, 'Fare'),
-      h('button', { class: 'btn tall', 'data-test': 'btn-left', onclick: A.left }, 'Left empty'),
+      h('button', { class: 'btn primary', 'data-test': 'btn-fare', onclick: () => A.fare(L.joinT) }, 'Fare'),
+      h('button', { class: 'btn tall', 'data-test': 'btn-left', onclick: () => A.left(L.joinT) }, 'Left empty'),
       quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-still', onclick: A.still }, 'Still waiting'),
-        h('button', { class: 'btn quiet', 'data-test': 'btn-discard', onclick: A.discard }, 'Not a rank wait')));
+        h('button', { class: 'btn quiet', 'data-test': 'btn-discard', onclick: () => A.discard(L.joinT) }, 'Not a rank wait')));
   }
   return idleBar(S, A);
 }

@@ -66,7 +66,8 @@ export function detail(S, A, id, parts) {
         h('button', { class: 'maptoggle', type: 'button', 'data-test': 'map-toggle', 'aria-pressed': S.mapView === 'area' ? 'true' : 'false',
           onclick: A.toggleMapView }, 'Area')) : null,
       s.head ? h('p', { class: 'mapcaption', 'data-test': 'map-caption' }, caption(s)) : null,
-      s.head ? h('a', { class: 'go', href: navUrl(S.settings.nav, s.head, s.name), target: '_blank', rel: 'noopener', 'data-test': 'detail-go' }, 'Navigate') : null,
+      s.head ? h('a', { class: 'go', href: navUrl(S.settings.nav, s.head, s.name), target: '_blank', rel: 'noopener', 'data-test': 'detail-go',
+        onclick: () => A.go(id, 'detail') }, 'Navigate') : null,
       s.head ? photo(S, s, id) : null, // ADR 0012: under the map, after Navigate so Navigate stays in reach
       h('h3', {}, 'Where it is'),
       h('p', {}, placement),

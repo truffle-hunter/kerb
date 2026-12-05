@@ -360,6 +360,8 @@ export function step(state, input, ctx) {
       return { state: { ...state, report: { cabsAhead: input.cabsAhead ?? null, people: input.people ?? null, t: input.t } },
         events: [{ type: 'report', t: iso(input.t), stand: state.stand, cabsAhead: input.cabsAhead ?? null, people: input.people ?? null }] };
     case 'tap_fare_in':
+      // ADR 0020: the wait bar's Fare, pressed as a departure was detected under the finger, still means fare
+      if (state.mode === 'outcome') return step(state, { ...input, type: 'tap_fare' }, ctx);
       if (state.mode !== 'waiting') return { state, events: [] };
       return { state: toIdle(state, { suppressedIds: [state.stand] }), events: [{ type: 'fare_in', t: iso(input.t), stand: state.stand }, outcome(state, input.t, 'fare', 'fare_in')] };
     case 'tap_fare':

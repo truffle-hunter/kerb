@@ -1,6 +1,6 @@
 // Kerb: boot, state, recompute and render (spec §5, §8, §10). One render per state change; no animation loops.
 import { now as clockNow, advance as clockAdvance, dev } from './platform/clock.js';
-import { watch } from './platform/location.js';
+import { watch, setDevWhere } from './platform/location.js';
 import * as store from './platform/store.js';
 import { setKeepAwake, awakeHeld } from './platform/wake.js';
 import { exportFile } from './platform/share.js';
@@ -15,6 +15,7 @@ import { toJSON, toCSV } from './engine/export.js';
 import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens } from './engine/backup.js';
 import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/tonight.js';
 import { longKindsAt, tripAsk } from './engine/longruns.js';
+import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
 import { sunElevation } from './ui/dom.js';
 import { glance } from './ui/glance.js';
 import { detail } from './ui/detail.js';
@@ -32,6 +33,7 @@ import { nextHeading } from './engine/heading.js';
 import { motionFlags, renderState, continueFlags, motionStyle } from './ui/motion.js';
 import { fetchWeather, packForecast, unpackForecast } from './platform/weather.js';
 import { liveItems } from './platform/relay.js';
+import { pressGate } from './ui/press.js';
 
 const OCB = [-6.2592, 53.3472]; // O'Connell Bridge: the reference point when location is off
 const MODEL = 'kerb-demand-2'; // ADR 0014: timed pulses and legality judged for the driver's arrival
@@ -48,7 +50,7 @@ const S = {
   recs: [], nowTop: null, pick: null, next: null, logger: loggerInitial(), events: [], waits: [], usableIds: new Set(),
   settings: { nav: 'google', permit: false, theme: 'auto', keepAwake: false, relay: '', autoLog: true },
   view: 'glance', detailId: null, weather: null, live: null, storageOk: true, firstRun: false, lastTop: null, changed: false,
-  online: navigator.onLine, picker: false, openSource: null, timetable: { current: true, to: null }, eventsStale: false, updateReady: false, nearby: [], cabsAhead: null, lastReport: null, ocb: OCB, device: null,
+  online: navigator.onLine, picker: false, openSource: null, timetable: { current: true, to: null }, eventsStale: false, updateReady: false, nearby: [], cabsAhead: null, lastReport: null, handoff: null, ocb: OCB, device: null,
   fixLog: [], offlineBootAt: null, lastBackup: null, persisted: null, check: null, restoreMsg: null, rankQuery: '', detailFrom: 'glance', logFilter: null, scroll: {}, renderedView: null, lastRender: null, motion: {}, // Phone check, backup (ADR 0008)
   shifts: [], shift: null, shiftAnchor: null, shiftSeenAt: null, shiftView: null, shiftDue: null, // ADR 0010
   heading: null, mapView: 'kerb', // the rank map (ADR 0011): your heading, in memory only; Kerb or Area for the session
@@ -60,6 +62,11 @@ let worker = null, workerReady = false, workerFailed = false, loc = null, weathe
 // A sheet's Close goes Back through history, which lands later: a sheet opened in between waits for it, or that late
 // Back would close the new one (plan review C2). Cleared by the popstate, or after a second if none comes.
 let backPending = false, reopen = null, backTimer = null;
+// ADR 0020 (plan review C1): the pick memo holds from boot, and from the page being hidden, until the next fix. A
+// recompute with no fresh fix (boot judges from O'Connell Bridge; a resume ticks from the drop-off fix) would otherwise
+// re-stamp the pick, or make a pick he was never shown the memo
+let pickHeld = true;
+let hiddenAt = null; // Kerb's clock when the page was last hidden (final review I2)
 function sheetBack() {
   backPending = true;
   clearTimeout(backTimer);
@@ -135,8 +142,10 @@ function recompute() {
   // logger's mode decides what counts: nothing while a wait is open, but an unanswered "Fare?" still records)
   S.nowTop = recs[0] && recs[0].byArrival
     ? recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: 1, arrival: false })[0] || null : recs[0] || null;
-  S.pick = nextPickMemo(S.pick, recs[0] ? { id: recs[0].stand.id, km: recs[0].km } : null,
-    S.now, from(), S.nowTop ? S.nowTop.stand.id : null, { mode: S.logger.mode });
+  if (!pickHeld) {
+    S.pick = nextPickMemo(S.pick, recs[0] ? { id: recs[0].stand.id, km: recs[0].km } : null,
+      S.now, from(), S.nowTop ? S.nowTop.stand.id : null, { mode: S.logger.mode });
+  }
   const top = recs[0] ? recs[0].stand.id : null;
   S.changed = S.lastTop !== null && top !== S.lastTop;
   S.lastTop = top;
@@ -169,6 +178,7 @@ function snapshot(id, t = S.now) {
   // ADR 0014: the pick last shown at the stop he drove away from, the pick Kerb would have made at now, and the speed
   // guess in force, so realised speed and the effect can be measured from the log (twins count as the same place)
   const m = S.pick && S.pick.memo;
+  const stamp = handoffStamp(S.handoff, clockNow());
   const differs = !!m && !!m.nowId && m.nowId !== m.id && !(S.byId[m.id] && S.byId[m.nowId] && twins(S.byId[m.id], S.byId[m.nowId]));
   // ADR 0017: the Long runs kinds open at this stand then; a bug here must never cost the wait (plan review I6)
   let long = [];
@@ -176,7 +186,8 @@ function snapshot(id, t = S.now) {
   return { demand_score: d.score, demand_level: d.level, reason: d.reason, rank_order: order,
     pick_id: m ? m.id : null, pick_km: m ? m.km : null, pick_t: m ? m.t.toISOString() : null, now_pick_id: m ? m.nowId : null,
     now_pick_differs: differs, drive_kmh: S.data.params.rank.drive_kmh,
-    waves: S.byId[id] ? waveKeysAt(S.byId[id], new Date(t), S.ctx) : [], long }; // ADR 0015: the waves this wait began inside
+    waves: S.byId[id] ? waveKeysAt(S.byId[id], new Date(t), S.ctx) : [], long, // ADR 0015: the waves this wait began inside
+    ...(stamp ? { handoff: stamp } : {}) }; // ADR 0020: the hand-off to his nav app made since the last join
 }
 
 function loggerCtx() {
@@ -190,14 +201,26 @@ function feedLogger(input) {
   const before = S.logger;
   const r = loggerStep(S.logger, input, loggerCtx());
   S.logger = r.state;
-  if (before.mode !== r.state.mode) { S.barChangedAt = performance.now(); S.shiftView = null; } // a stray End shift never hides Fare?
+  if (before.mode !== r.state.mode) S.shiftView = null; // a stray End shift never hides Fare?
+  let joined = false;
   for (const ev of r.events) {
     record(ev);
-    if (ev.type === 'join') { S.cabsAhead = null; S.openSource = ev.source; }
+    if (ev.type === 'join') { S.cabsAhead = null; S.openSource = ev.source; S.handoff = null; joined = true; }
     if (ev.type === 'report') S.lastReport = { stand: ev.stand, cabsAhead: ev.cabsAhead, people: ev.people, t: new Date(ev.t) };
   }
+  if (joined) saveCarry();
   if (r.events.length) refreshLog(); else if (before.mode !== r.state.mode) refreshTrip();
   return r.events.length > 0 || before.mode !== r.state.mode || before.stand !== r.state.stand;
+}
+
+/**
+ * ADR 0020: what a restart carries (the pick memo and the hand-off), written fire-and-forget like the log. While a wait is
+ * open the stop he is at counts as one where a wait was open, even before a recompute has marked it, so a restart never
+ * offers the rank's pre-join pick as the memo (plan review C10, final review M1); the pick in memory is not changed.
+ */
+function saveCarry() {
+  const pick = S.logger.mode === 'waiting' && S.pick && S.pick.here ? { ...S.pick, here: { ...S.pick.here, waited: true } } : S.pick;
+  store.setSetting('carry', packCarry(pick, S.handoff, clockNow())).catch(() => {});
 }
 
 function record(ev) {
@@ -215,14 +238,11 @@ function refreshLog() {
 
 /** ADR 0017: the fare the wait bar asks about ("long run (10 km+)?"), only while a wait runs (plan review I1). */
 function refreshTrip() {
-  const was = S.tripAsk;
   S.tripAsk = null;
   if (S.data && S.logger.mode === 'waiting') {
     try { S.tripAsk = tripAsk(S.waits, S.logger.joinT, S.now, S.data.params); } catch (e) { setTimeout(() => { throw e; }); }
   }
-  // final review C1: the question going (answered, or 6 hours on) shrinks the bar and puts "Not a rank wait" under the
-  // finger; that is a bar change, so a second tap within 600 ms is ignored like one after Start
-  if (was && !S.tripAsk) S.barChangedAt = performance.now();
+  // the question going (answered, or 6 hours on) shrinks the bar: paint() counts that as a bar change (final review C1)
 }
 
 // ---- Shifts (ADR 0010): one tap starts one; it ends by itself after the idle gap, backdated to the last sign of work.
@@ -303,6 +323,7 @@ function startWorker() {
 }
 
 function onFix(f) {
+  pickHeld = false;
   const wasOk = S.loc === 'ok';
   S.fix = f;
   S.heading = nextHeading(S.heading, f); // the map's car (ADR 0011)
@@ -367,6 +388,10 @@ async function refreshRelay() {
 
 function onResume() {
   if (document.visibilityState !== 'visible') return;
+  // ADR 0020 (final review I2): hidden longer than a restart may carry, the pick memo goes, as a restart would drop it
+  if (hiddenAt !== null && +clockNow() - hiddenAt > CARRY_MAX_MIN * 60000) S.pick = null;
+  hiddenAt = null;
+  if (loc) loc.refresh(); // final review I1: one fresh fix, so the pick hold ends where he really is
   onTick(); // back from the nav app: re-evaluate legality and demand now, not at the next minute
   if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then((r) => r && r.update()).catch(() => {});
 }
@@ -434,7 +459,8 @@ const A = {
   chooseRank(id) { feedLogger({ type: 'tap_switch', stand: id, t: at() }); S.picker = false; render(); },
   switchStand() { feedLogger({ type: 'tap_switch', t: at() }); render(); },
   dismiss() { feedLogger({ type: 'dismiss', t: at() }); render(); },
-  discard() { // the one bar action that loses data: ignore it just after the bar changed (a double tap on Start lands here)
+  discard(joinT) { // the one bar action that loses data: ignore it just after the bar changed (a double tap on Start lands here)
+    if (joinT !== S.logger.joinT) { render(); return; } // ADR 0020: drawn for another wait
     if (performance.now() - (S.barChangedAt || 0) < 600) return;
     feedLogger({ type: 'tap_discard', t: at() }); render();
   },
@@ -454,9 +480,15 @@ const A = {
       if (t) { t.focus(); t.select(); }
     }
   },
-  // ADR 0018: a rank row's link hands off to his nav app; this only records it. Never a render: it would detach the link
-  // mid-click, and a disconnected link doesn't navigate
+  // ADR 0020: Go, Navigate or a rank row hands off to his nav app: the hand-off is held for the next join and saved for a
+  // restart. Never a render: it would detach the link mid-click, and a disconnected link doesn't navigate
+  go(stand, from) {
+    S.handoff = { t: clockNow().toISOString(), stand, from };
+    saveCarry();
+  },
+  // ADR 0018: a rank row's link hands off to his nav app; this only records it (and, ADR 0020, holds it). Never a render
   handoff(stand, from, kind) {
+    A.go(stand, from);
     S.planOpens = [...S.planOpens, { t: clockNow().toISOString(), on_shift: !!S.shift, why: 'go', stand, from, kind }].slice(-2000);
     store.setSetting('planOpens', S.planOpens);
   },
@@ -470,10 +502,13 @@ const A = {
     refreshLog();
     render();
   },
-  fareIn() { feedLogger({ type: 'tap_fare_in', t: at() }); render(); },
-  fare() { feedLogger({ type: 'tap_fare', t: at() }); render(); },
-  left() { feedLogger({ type: 'tap_left', t: at() }); render(); },
-  report(delta) {
+  // ADR 0020: a bar's tap carries the wait it was drawn for; a tap drawn for another wait is ignored (a repaint shows
+  // the bar that is true now)
+  fareIn(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare_in', t: at() }); render(); },
+  fare(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_fare', t: at() }); render(); },
+  left(joinT) { if (joinT === S.logger.joinT) feedLogger({ type: 'tap_left', t: at() }); render(); },
+  report(delta, joinT) {
+    if (joinT !== S.logger.joinT || S.logger.mode !== 'waiting') { render(); return; } // before S.cabsAhead changes
     S.cabsAhead = Math.max(0, (S.cabsAhead ?? (delta > 0 ? 0 : 1)) + delta);
     feedLogger({ type: 'report', cabsAhead: S.cabsAhead, t: at() });
     render();
@@ -612,12 +647,24 @@ const A = {
 };
 
 const viewKey = () => (S.view === 'detail' ? `detail:${S.detailId}` : S.view);
+// ADR 0020: while a finger is down, a render only marks the paint as due, so the button under it is never replaced
+const gate = pressGate({ paint, setTimer: (f, ms) => setTimeout(f, ms), clearTimer: (t) => clearTimeout(t) });
 
 function render() {
   // Typing in the ranks filter: don't rebuild the screen under the keyboard (iOS drops it); the list filters in place.
   if (S.view === 'ranks' && S.renderedView === 'ranks' && document.activeElement
       && document.activeElement.dataset && document.activeElement.dataset.test === 'ranks-filter') return;
+  gate.request();
+}
+
+/** Builds and swaps in the screen (spec §8); only ever called through the press gate. */
+function paint() {
   stats.renders++;
+  // ADR 0020: a changed bar starts the 600 ms double-tap guard when it is painted, not when the state changed under a
+  // held finger (the bar's mode, and the trip question, which moves "Not a rank wait" when it goes; final review C1)
+  const bar = `${S.logger.mode}:${!!S.tripAsk}`;
+  if (S.paintedBar != null && bar !== S.paintedBar) S.barChangedAt = performance.now();
+  S.paintedBar = bar;
   const root = document.getElementById('app');
   const before = root.querySelector(':scope > main'); // keep each screen's scroll position across re-renders (review fix)
   if (before && S.renderedView) S.scroll[S.renderedView] = before.scrollTop;
@@ -721,6 +768,10 @@ async function boot() {
   S.shiftSeenAt = saved.shiftSeenAt || null;
   refreshLog();
   restoreLogger(S.events);
+  // ADR 0020: the pick memo and the hand-off while they can still be his, and his count as an uninterrupted run holds it
+  const carry = unpackCarry(saved.carry, clockNow(), S.events);
+  if (carry) { S.pick = carry.pick; S.handoff = carry.handoff; }
+  ({ cabsAhead: S.cabsAhead, lastReport: S.lastReport } = countsAt(S.events, S.logger.mode === 'idle' ? null : S.logger.joinT));
   S.now = clockNow();
   checkShiftDue(); // a shift left on while Kerb was closed ends at its last sign of work
   for (const f of hooks.boot || []) await f(S);
@@ -728,6 +779,19 @@ async function boot() {
   loc = watch(onFix, onLocError);
   startTicking();
   document.addEventListener('visibilitychange', onResume);
+  // ADR 0020: the press gate's events, captured on window so its click runs before the button's own handler
+  addEventListener('pointerdown', (e) => gate.down(e), true);
+  addEventListener('pointerup', (e) => gate.up(e), true);
+  addEventListener('pointercancel', () => gate.cancel(), true);
+  addEventListener('click', () => gate.click(), true);
+  const hidden = () => { // ADR 0020: the phone may kill a hidden page
+    gate.hidden();
+    pickHeld = true;
+    if (hiddenAt === null) hiddenAt = +clockNow();
+    saveCarry();
+  };
+  addEventListener('pagehide', hidden);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') hidden(); });
   addEventListener('pageshow', (e) => { if (e.persisted) onResume(); });
   addEventListener('online', () => { S.online = true; render(); });
   addEventListener('offline', () => { S.online = false; render(); });
@@ -774,6 +838,7 @@ window.__kerb = {
   stats,
   ...(dev ? {
     S, advance(ms) { clockAdvance(ms); onTick(); },
+    where(p) { setDevWhere(p); }, // where the phone is, for the fresh fix asked for on resume
     detail(id) { A.detail(id); },
     awake: () => awakeHeld(),
     fix(p) { onFix({ lon: p.lon, lat: p.lat, speed: p.speed ?? null, accuracy: p.accuracy ?? 10, heading: p.heading ?? null, t: clockNow() }); },
