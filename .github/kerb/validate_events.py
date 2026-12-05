@@ -24,7 +24,8 @@ import urllib.parse
 from zoneinfo import ZoneInfo
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-VENUES = {"aviva": (-6.2283, 53.3352), "rds": (-6.2292, 53.3263), "3arena": (-6.22842, 53.34749)}
+VENUES = {"aviva": (-6.2283, 53.3352), "rds": (-6.2292, 53.3263), "3arena": (-6.22842, 53.34749),
+          "croke-park": (-6.25103, 53.36032)}  # Croke Park: hand rows only (ADR 0026)
 HOSTS = {"www.transportforireland.ie", "transportforireland.ie", "www.3arena.ie", "3arena.ie",
          "www.avivastadium.ie", "avivastadium.ie", "www.rds.ie", "rds.ie"}
 END_BASIS = {"curfew", "published", "typical", "guess"}
