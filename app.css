@@ -9,6 +9,7 @@
   --w-body: 400; --w-bold: 700;
   --radius-xs: 2px; --radius-s: 8px; --radius-m: 13px; --radius-l: 21px;
   --d0: 120ms; --d1: 194ms; --d2: 314ms; --ease-in: cubic-bezier(0.2, 0, 0, 1);
+  --qr: 222px;                                                                     /* Show a driver: 6 px a module of 37 */
   font-family: system-ui, -apple-system, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   font-size: var(--t0);
   line-height: var(--lh0);
@@ -88,6 +89,8 @@ b, strong { font-weight: var(--w-bold); }
 .alt .althist { grid-column: 1 / -1; color: var(--ink-dim); font-size: var(--t0); line-height: var(--lh0); }
 .next { margin: var(--s3) 0 0; font-size: var(--t1); line-height: var(--lh1); }
 .note { color: var(--ink-dim); font-size: var(--t0); margin: 0; }
+/* Show a driver: black on white in both themes, never filtered, so a camera reads it at night too */
+.qr { display: block; width: var(--qr); height: var(--qr); }
 .warn { color: var(--warn); font-size: var(--t0); margin: 0; font-weight: var(--w-bold); }
 
 /* Buttons: primary (the Go fill), tonal, quiet. None has a border. */

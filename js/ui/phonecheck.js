@@ -14,7 +14,7 @@ const quiet = (p) => p.catch(() => null);
 
 async function cached() {
   if (typeof caches === 'undefined') return null;
-  const key = (await caches.keys()).find((k) => k.startsWith('kerb-'));
+  const key = (await caches.keys()).find((k) => k.startsWith('kerb-') && k !== 'kerb-photos'); // photos: their own cache, kept across updates
   if (!key) return { have: 0, want: KEY_FILES.length };
   const c = await caches.open(key);
   const hits = await Promise.all(KEY_FILES.map((f) => c.match(new URL(f, document.baseURI).href, { ignoreSearch: true })));
