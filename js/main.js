@@ -12,7 +12,9 @@ import { upcoming, nextImportant, triggersAround, timetableStatus } from './engi
 import { initial as loggerInitial, step as loggerStep, deriveWaits, detectStand, autoStartFor } from './engine/logger.js';
 import { deriveShifts, currentShift, activityOf, lastActivity, shiftDue, tagWaits, onShiftMinutes } from './engine/shift.js';
 import { toJSON, toCSV } from './engine/export.js';
-import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens } from './engine/backup.js';
+import { arrivalCheck, arrivalOption, arrivalState } from './engine/judge.js';
+import { shadowOrder } from './engine/history.js';
+import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens, validArrival, mergeArrival } from './engine/backup.js';
 import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/tonight.js';
 import { longKindsAt, tripAsk } from './engine/longruns.js';
 import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
@@ -56,6 +58,7 @@ const S = {
   heading: null, mapView: 'kerb', // the rank map (ADR 0011): your heading, in memory only; Kerb or Area for the session
   why: null, renderedWhy: null, // "Why this rank?" (ADR 0013): {id} of the stand the open sheet explains
   tonight: null, renderedTonight: false, forecast: null, planOpens: [], tonightCard: null, toCome: null, // "Tonight" (ADR 0015)
+  arrivalLog: [], // ADR 0022: arrival-judging records (Kerb's once-only switch-off, his own switch), beside the event log
   tripAsk: null, // ADR 0017: the fare the wait bar asks "long run (10 km+)?" about
 };
 let worker = null, workerReady = false, workerFailed = false, loc = null, weatherAt = -Infinity, relayAt = -Infinity;
@@ -137,7 +140,9 @@ function recompute() {
   S.now = clockNow();
   S.ctx = { ...S.data, weather: S.weather, live: S.live };
   const km = S.km || fallbackKm(from());
-  const recs = recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: S.data.params.rank.n });
+  const recs = recommend(S.data.stands, S.now, S.ctx, km, { permit: S.settings.permit, n: S.data.params.rank.n, ...arrivalOption(S.arrivalLog) });
+  const R = S.data.params.rank; // ADR 0022: the flag recommend resolved, logged at each join (recs[0] may not exist)
+  S.byArrival = arrivalState(S.arrivalLog).on && R.arrival !== false && R.drive_kmh > 0;
   // ADR 0014: the pick Kerb would have made judging at now (for the Why sheet and the log), and the pick memo (the
   // logger's mode decides what counts: nothing while a wait is open, but an unanswered "Fare?" still records)
   S.nowTop = recs[0] && recs[0].byArrival
@@ -183,9 +188,13 @@ function snapshot(id, t = S.now) {
   // ADR 0017: the Long runs kinds open at this stand then; a bug here must never cost the wait (plan review I6)
   let long = [];
   try { long = S.byId[id] ? longKindsAt(S.byId[id], new Date(t), S.ctx, !!S.settings.permit) : []; } catch (e) { setTimeout(() => { throw e; }); }
+  // ADR 0022 §5: his history as a ±1 tie-break on the order shown, scored on the laptop only; never costs the wait
+  let shadow = null;
+  try { shadow = shadowOrder(order, S.waits); } catch (e) { setTimeout(() => { throw e; }); }
   return { demand_score: d.score, demand_level: d.level, reason: d.reason, rank_order: order,
     pick_id: m ? m.id : null, pick_km: m ? m.km : null, pick_t: m ? m.t.toISOString() : null, now_pick_id: m ? m.nowId : null,
-    now_pick_differs: differs, drive_kmh: S.data.params.rank.drive_kmh,
+    now_pick_differs: differs, drive_kmh: S.data.params.rank.drive_kmh, arrival: S.byArrival,
+    ...(shadow ? { shadow_order: shadow } : {}),
     waves: S.byId[id] ? waveKeysAt(S.byId[id], new Date(t), S.ctx) : [], long, // ADR 0015: the waves this wait began inside
     ...(stamp ? { handoff: stamp } : {}) }; // ADR 0020: the hand-off to his nav app made since the last join
 }
@@ -234,6 +243,19 @@ function refreshLog() {
   S.shift = currentShift(S.shifts);
   S.waits = tagWaits(deriveWaits(S.events), S.shifts);
   refreshTrip();
+  checkArrival();
+}
+
+let arrivalSeen = null; // ADR 0022: what the arrival check last judged this session (the pairs' differences)
+/** ADR 0022: on every log change, Kerb switches arrival judging off once if ADR 0014's effect verdict says it lost. */
+function checkArrival() {
+  let r;
+  try { r = arrivalCheck(S.arrivalLog, S.waits, arrivalSeen, clockNow().toISOString()); } catch (e) { setTimeout(() => { throw e; }); return; }
+  arrivalSeen = r.seen;
+  if (!r.record) return;
+  S.arrivalLog = [...S.arrivalLog, r.record];
+  store.setSetting('arrivalLog', S.arrivalLog);
+  if (S.ready) recompute(); // at boot, boot recomputes once everything is loaded
 }
 
 /** ADR 0017: the fare the wait bar asks about ("long run (10 km+)?"), only while a wait runs (plan review I1). */
@@ -521,6 +543,13 @@ const A = {
     render();
   },
   closePicker() { S.picker = false; render(); },
+  setArrival(on) { // ADR 0022: his switch, stamped no earlier than the latest record, so a clock that went back can't hide it
+    const last = arrivalState(S.arrivalLog).last, now = clockNow().getTime();
+    S.arrivalLog = [...S.arrivalLog, { t: new Date(last ? Math.max(now, Date.parse(last.t)) : now).toISOString(), on: !!on, by: 'driver' }];
+    store.setSetting('arrivalLog', S.arrivalLog);
+    recompute();
+    render();
+  },
   setSetting(k, v) {
     S.settings[k] = v;
     store.setSetting(k, v);
@@ -533,7 +562,7 @@ const A = {
   async exportJSON() {
     const meta = { model: MODEL, params_version: S.data.params.version, bundle_version: S.data.meta.bundle_version, exported_at: at().toISOString() };
     const how = await exportFile(`kerb-waits-${dublinParts(at()).date}.json`,
-      toJSON({ events: S.events, waits: S.waits, meta, device: S.device, shifts: S.shifts, planOpens: S.planOpens }), 'application/json');
+      toJSON({ events: S.events, waits: S.waits, meta, device: S.device, shifts: S.shifts, planOpens: S.planOpens, arrival: S.arrivalLog }), 'application/json');
     if (how !== 'cancelled') { S.lastBackup = at().toISOString(); store.setSetting('lastBackup', S.lastBackup); render(); }
   },
   async restore(file) { // ADR 0008: add the backup's events this phone doesn't have; the same file twice changes nothing
@@ -545,12 +574,14 @@ const A = {
     }
     const opens = mergeOpens(S.planOpens, b.planOpens); // ADR 0015: before "Nothing new", so a backup's openings still come in
     if (opens.length !== S.planOpens.length) { S.planOpens = opens; store.setSetting('planOpens', S.planOpens); }
+    const arrival = mergeArrival(S.arrivalLog, b.arrival), arrivalNew = arrival.length !== S.arrivalLog.length; // ADR 0022
+    if (arrivalNew) { S.arrivalLog = arrival; store.setSetting('arrivalLog', S.arrivalLog); }
     const wasEmpty = !hasOwnLog(S.events), before = S.waits.length; // shift events alone aren't a log (ADR 0010)
     const trips = (evs) => evs.filter((e) => e.type === 'trip').length, tripsBefore = trips(S.events); // ADR 0017
     const m = mergeEvents(S.events, b.events, { localDevice: S.device, fileDevice: b.device });
     // a wait left open in the backup (taken mid-wait) is closed at its last sighting, not resumed weeks later
     m.events = closeDanglingShifts(closeDanglingWaits(m.events)); // and a shift left open before a later start ends (ADR 0010)
-    if (!m.added) { S.restoreMsg = 'Nothing new: everything in this backup is already on this phone.'; render(); return; }
+    if (!m.added) { if (arrivalNew) recompute(); S.restoreMsg = 'Nothing new: everything in this backup is already on this phone.'; render(); return; }
     try { await store.replaceAll(m.events); } catch (e) {
       S.restoreMsg = "Couldn't save the restored log on this phone. Nothing was changed."; render(); return;
     }
@@ -563,6 +594,7 @@ const A = {
     const answers = trips(S.events) - tripsBefore; // plan review I7: a backup that brings only answers says so
     S.restoreMsg = !added && answers ? `Restored ${answers} answer${answers === 1 ? '' : 's'} about a fare's length.`
       : `Restored ${added} wait${added === 1 ? '' : 's'}${already ? ` (${already} ${already === 1 ? 'was' : 'were'} already here)` : ''}.`;
+    if (arrivalNew) recompute();
     render();
   },
   async exportCSV() { await exportFile(`kerb-waits-${dublinParts(at()).date}.csv`, toCSV(S.waits), 'text/csv'); },
@@ -759,6 +791,7 @@ async function boot() {
   S.lastBackup = saved.lastBackup || saved.lastExport || null; // lastExport: the name before ADR 0008
   S.forecast = unpackForecast(saved.forecast); // ADR 0015: the last forecast, for Tonight offline (null if unreadable)
   S.planOpens = Array.isArray(saved.planOpens) ? saved.planOpens.filter((o) => o && typeof o.t === 'string') : [];
+  S.arrivalLog = Array.isArray(saved.arrivalLog) ? saved.arrivalLog.filter(validArrival) : []; // before refreshLog (ADR 0022)
   // Phone check: remember that Kerb has started with no signal (the offline test a driver does in aeroplane mode)
   S.offlineBootAt = navigator.onLine ? saved.offlineBootAt || null : clockNow().toISOString();
   if (!navigator.onLine) store.setSetting('offlineBootAt', S.offlineBootAt);

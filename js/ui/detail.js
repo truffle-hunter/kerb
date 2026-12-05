@@ -2,7 +2,7 @@
 import { h, iconButton, legalLine, fmtKm } from './dom.js';
 import { status } from '../engine/legal.js';
 import { navUrl } from '../platform/nav.js';
-import { ownHistory, historyLine, fewLine } from '../engine/history.js';
+import { ownHistory, historyLine, fewLine, rangeLine } from '../engine/history.js';
 import { caption, ariaLabel } from './mapscene.js';
 
 const MONTHS = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
@@ -34,11 +34,14 @@ function photo(S, s, id) {
 
 const TIER = { A: 'placed from an exact open-data anchor', B: 'placed from an approximate anchor', C: 'approximate: the anchor is not in open data' };
 
-/** The driver's own past waits here (ADR 0008): the summary from 3 confirmed waits, the waits themselves below. */
+/** The driver's own past waits here (ADR 0008): the summary from 3 confirmed waits, the waits themselves below; from
+ * 8, their range under it (ADR 0022 §6). */
 function ownLine(S, id) {
   const hh = ownHistory(S.waits, id, S.now);
   const line = historyLine(hh) || fewLine(hh);
-  return line ? h('p', { class: 'hist', 'data-test': 'detail-history' }, line) : null;
+  const range = rangeLine(S.waits, id, S.now);
+  return [line ? h('p', { class: 'hist', 'data-test': 'detail-history' }, line) : null,
+    range ? h('p', { class: 'hist', 'data-test': 'detail-range' }, range) : null];
 }
 
 export function detail(S, A, id, parts) {

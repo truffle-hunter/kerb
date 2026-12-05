@@ -18,7 +18,28 @@ export function parseBackup(text) {
         for (const k of ['stand', 'from', 'kind']) if (typeof o[k] === 'string') out[k] = o[k]; // ADR 0018: a hand-off to his nav app
         return out;
       }),
-    exportedAt: data.meta && typeof data.meta.exported_at === 'string' ? data.meta.exported_at : null };
+    exportedAt: data.meta && typeof data.meta.exported_at === 'string' ? data.meta.exported_at : null,
+    // ADR 0022: older backups have none; a malformed record is dropped, never fatal
+    arrival: (Array.isArray(data.arrival) ? data.arrival : []).filter(validArrival)
+      .map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)))) };
+}
+
+/** An arrival-judging record (ADR 0022): {t, on, by: 'driver'}, or Kerb's switch-off {t, on: false, by: 'kerb', n, …}.
+ *  Kerb never switches it on, and its record must say over how many waits (Stats quotes the count). */
+export function validArrival(r) {
+  if (!r || typeof r !== 'object' || typeof r.t !== 'string' || Number.isNaN(Date.parse(r.t)) || typeof r.on !== 'boolean') return false;
+  if (r.by === 'driver') return true;
+  return r.by === 'kerb' && r.on === false && Number.isFinite(r.n);
+}
+
+/** Two phones' arrival records merged (ADR 0022), as mergeOpens: each once, in time order (stable). Idempotent. */
+export function mergeArrival(local, incoming) {
+  const seen = new Set(), out = [];
+  for (const r of [...(local || []), ...(incoming || [])]) {
+    const k = canon(r);
+    if (!seen.has(k)) { seen.add(k); out.push(r); }
+  }
+  return out.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
 }
 
 /** Canonical JSON (sorted keys), so the same event from either log compares equal. */

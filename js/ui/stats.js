@@ -4,6 +4,7 @@ import { computeStats } from '../engine/stats.js';
 import { dublinTime, hhmm } from '../engine/time.js';
 import { onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { wavesSplit } from '../engine/tonight.js';
+import { soloFor, soloCopy, effectFor, arrivalCopy } from '../engine/judge.js';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -56,8 +57,22 @@ export function stats(S, A, parts) {
     h('h3', {}, 'All waits'),
     h('p', {}, `${plural(st.total, 'wait')} logged, usually ${fmtMin(st.overallMedian)} at the rank; ${plural(st.fares, 'fare')} of ${st.answered} answered.`
       + (st.unconfirmed ? ` ${st.unconfirmed} logged automatically and not yet confirmed: open the Log to confirm or delete them.` : '')),
+    verdictSection(S),
     ] : null,
     h('p', { class: 'note' }, 'These are your past waits. They are not a forecast.'))];
+}
+
+/** ADR 0022: is Kerb helping? Plain words mapped from the verdict's kind; the report sentence stays in the log. */
+function verdictSection(S) {
+  return h('div', { 'data-test': 'stats-verdict' },
+    h('h3', {}, 'Is Kerb helping?'),
+    h('p', { 'data-test': 'verdict-solo' }, soloCopy(soloFor(S.waits))),
+    arrivalLine(S));
+}
+
+function arrivalLine(S) {
+  const line = arrivalCopy({ log: S.arrivalLog, effect: effectFor(S.waits), params: S.data.params });
+  return line ? h('p', { 'data-test': 'verdict-arrival' }, line) : null;
 }
 
 /** ADR 0015: his waits that began during a big let-out or closing time against the rest, past tense with counts. Only

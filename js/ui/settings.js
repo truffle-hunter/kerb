@@ -1,6 +1,7 @@
 // Settings (spec §8) and attribution.
 import { h, iconButton } from './dom.js';
 import { wakeSupported } from '../platform/wake.js';
+import { arrivalJudged, arrivalState, arrivalNote } from '../engine/judge.js';
 
 const opt = (value, label, current) => h('option', { value, selected: value === current }, label);
 
@@ -17,6 +18,7 @@ export function settings(S, A, parts) {
         'I hold a daa permit (show Dublin Airport ranks)'),
       h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-test': 'set-autolog', checked: st.autoLog !== false, onchange: (e) => A.setSetting('autoLog', e.target.checked) }),
         'Log rank waits automatically (after 2 minutes at a rank, while Kerb is on screen; same as the Auto / Manual switch)'),
+      ...arrivalSetting(S, A),
       h('label', {}, 'Theme',
         h('select', { 'data-test': 'set-theme', onchange: (e) => A.setSetting('theme', e.target.value) },
           opt('auto', 'Automatic (dark after sunset)', st.theme), opt('dark', 'Night', st.theme), opt('light', 'Day / low sun', st.theme))),
@@ -44,4 +46,14 @@ export function settings(S, A, parts) {
         h('li', {}, 'Pubs and nightclubs: Tailte Éireann valuation list (CC BY). Hotel rooms: Fáilte Ireland register (CC BY).'),
         h('li', {}, `Data bundle ${S.data.meta.bundle_version}, built ${S.data.meta.built_at}; events list updated ${S.data.meta.events.updated}.`))),
   ];
+}
+
+/** ADR 0022: judging ranks for when he'd get there, which Kerb switches off once if it loses; his choice stands. */
+function arrivalSetting(S, A) {
+  const P = S.data.params;
+  if (!arrivalJudged(P)) return [];
+  const note = arrivalNote(S.arrivalLog, P);
+  return [h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-test': 'set-arrival', checked: arrivalState(S.arrivalLog).on,
+    onchange: (e) => A.setArrival(e.target.checked) }), `Judge ranks for when you'd get there, not now (Kerb guesses ${P.rank.drive_kmh} km/h)`),
+  note ? h('p', { class: 'note', 'data-test': 'set-arrival-note' }, note) : null];
 }
