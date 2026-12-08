@@ -7,10 +7,11 @@ import { backupDue, backupNudge } from '../engine/export.js';
 import { ownHistory, historyLine } from '../engine/history.js';
 import { demoteLine } from '../engine/demote.js';
 import { reasonText } from '../engine/demand.js';
-import { gardaToday } from '../engine/legal.js';
+import { gardaToday, status, isUsable } from '../engine/legal.js';
 import { toCheck } from '../engine/stats.js';
 import { shiftSummary, onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { dwelling } from '../engine/logger.js';
+import { adviceLine } from '../engine/nextfare.js';
 
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -244,6 +245,18 @@ function idleBar(S, A) {
 /** ADR 0029: the Next fare ledger is drawn only parked (still) on shift, with no rank wait open and End shift shut. */
 export const ledgerUp = (S) => !!(S.shift && S.still && S.logger.mode === 'idle' && S.shiftView !== 'end' && S.data.params.ledger);
 
+/** ADR 0030: the next-fare advice stored with the Free, while he is parked where he tapped Dropped off and for at most
+ * next.line_max_min after it; otherwise null. Read from the record, never recomputed: what he saw is what gets judged. */
+export function adviceShown(S) {
+  const N = S.data && S.data.params.next;
+  if (!N || !ledgerUp(S) || S.ledger.mode !== 'free' || !S.stillS.anchor || S.stillS.anchor.since !== S.freeAnchor) return null;
+  if (S.now - Date.parse(S.ledger.since) > N.line_max_min * 60000) return null;
+  const free = S.events.findLast((e) => e.type === 'free' && e.t === S.ledger.since);
+  const a = (free && free.shown && free.shown.advice) || null;
+  // never a stand that has closed since the Free (a night stand at 06:00, a Garda closure's start): C11 final review M2
+  return a && S.byId[a.id] && isUsable(status(S.byId[a.id], S.now, S.ctx)) ? a : null;
+}
+
 /** The Next fare ledger (ADR 0029): Dropped off, then how the next fare came. A strip over the idle bar, its own row of
  * the shell, so it takes its room from the middle and nothing in the bar moves when it comes and goes (plan review I7).
  * Each button carries the mark it was drawn for: a tap landing after the strip changed writes nothing (ADR 0020). */
@@ -256,10 +269,13 @@ function ledgerStrip(S, A) {
       h('button', { class: 'btn', 'data-test': 'btn-free', onclick: () => A.free(L.since) }, 'Dropped off'));
   }
   const ch = (c, label) => h('button', { class: 'btn', 'data-test': `btn-hired-${c}`, onclick: () => A.hired(c, L.since) }, label);
+  const a = adviceShown(S);
   return h('section', { class: 'ledger free', 'data-test': 'ledger-row', 'aria-label': 'Next fare' },
-    h('p', { class: 'q', 'data-test': 'ledger-q' }, `Free since ${hhmm(new Date(L.since))}. Next fare:`),
-    h('div', { class: 'channels', role: 'group', 'aria-label': 'Next fare' }, ch('hail', 'Hail'), ch('app', 'App'), ch('phone', 'Phone')),
-    quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-free-again', onclick: () => A.free(L.since) }, 'Dropped off again')));
+    a ? h('p', { class: 'advice', 'data-test': 'ledger-advice' }, adviceLine(a)) : null,
+    h('p', { class: 'q', 'data-test': 'ledger-q' }, h('span', { class: 'nowrap' }, `Free since ${hhmm(new Date(L.since))}.`), ' ',
+      h('span', { class: 'nowrap' }, 'Next fare:')),
+    quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-free-again', onclick: () => A.free(L.since) }, 'Dropped off again')),
+    h('div', { class: 'channels', role: 'group', 'aria-label': 'Next fare' }, ch('hail', 'Hail'), ch('app', 'App'), ch('phone', 'Phone')));
 }
 
 /** End shift (ADR 0010), opened from the chip: parked, two taps; "Keep going" closes it. ADR 0029: the meter's hires and

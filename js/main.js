@@ -12,6 +12,7 @@ import { upcoming, nextImportant, triggersAround, timetableStatus } from './engi
 import { initial as loggerInitial, step as loggerStep, deriveWaits, detectStand, autoStartFor } from './engine/logger.js';
 import { deriveShifts, currentShift, activityOf, lastActivity, shiftDue, tagWaits, onShiftMinutes } from './engine/shift.js';
 import { STILL0, stillness, ledgerState, deriveSpells, freeEvent, hiredEvent, meterEvent, shownRecord, nearIds, meterInput } from './engine/ledger.js';
+import { nextFare } from './engine/nextfare.js';
 import { toJSON, toCSV } from './engine/export.js';
 import { arrivalCheck, arrivalOption, arrivalState } from './engine/judge.js';
 import { demotions, lastReports } from './engine/demote.js';
@@ -21,7 +22,7 @@ import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/ton
 import { longKindsAt, tripAsk } from './engine/longruns.js';
 import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
 import { sunElevation } from './ui/dom.js';
-import { glance, ledgerUp } from './ui/glance.js';
+import { glance, ledgerUp, adviceShown } from './ui/glance.js';
 import { detail } from './ui/detail.js';
 import { why } from './ui/why.js';
 import { tonightSheet } from './ui/tonight.js';
@@ -65,6 +66,7 @@ const S = {
   tripAsk: null, // ADR 0017: the fare the wait bar asks "long run (10 km+)?" about
   // ADR 0029: the Next fare ledger. Stillness and the Free point live in memory only (never in carry or settings)
   still: false, stillS: STILL0, freeP: null, ledger: { mode: 'none', since: null }, spells: [], meterText: { hires: '', fares: '' },
+  freeAnchor: null, // ADR 0030: the stillness anchor the last Free was tapped at, in memory only: the line shows only there
 };
 let worker = null, workerReady = false, workerFailed = false, loc = null, weatherAt = -Infinity, relayAt = -Infinity;
 // A sheet's Close goes Back through history, which lands later: a sheet opened in between waits for it, or that late
@@ -514,12 +516,16 @@ const A = {
     recompute();
     render();
   },
-  // ADR 0029: Dropped off (or again): a Free, with the hidden shadow of what Kerb advised at that moment
+  // ADR 0029: Dropped off (or again): a Free, with the hidden shadow of what Kerb advised at that moment. ADR 0030: and
+  // the next-fare advice shown in the strip, stored as shown; an advice failure never loses the Free (it is null then)
   free(since) {
     if (!ledgerTap(since)) return;
-    const shown = shownRecord(S.data.stands, S.now, S.ctx, S.km || fallbackKm(from()),
-      { permit: S.settings.permit, ...arrivalOption(S.arrivalLog), demote: S.demoted });
-    record(freeEvent(S.now, shown));
+    const km = S.km || fallbackKm(from()), opts = { permit: S.settings.permit, ...arrivalOption(S.arrivalLog), demote: S.demoted };
+    const shown = shownRecord(S.data.stands, S.now, S.ctx, km, opts);
+    let advice = null;
+    try { advice = nextFare(S.data.stands, S.now, S.ctx, km, opts, S.spells); } catch (e) { setTimeout(() => { throw e; }); }
+    record(freeEvent(S.now, { ...shown, advice }));
+    S.freeAnchor = S.stillS.anchor ? S.stillS.anchor.since : null;
     S.freeP = S.fix ? [S.fix.lon, S.fix.lat] : null;
     refreshLog();
     recompute();
@@ -777,8 +783,9 @@ function paint() {
   const bar = `${S.logger.mode}:${!!S.tripAsk}`;
   if (S.paintedBar != null && bar !== S.paintedBar) S.barChangedAt = performance.now();
   S.paintedBar = bar;
-  // ADR 0029: the ledger strip's own guard: it coming, going or changing mode starts it (plan review I1)
-  const strip = S.view === 'glance' && ledgerUp(S) ? `${S.ledger.mode}:${S.ledger.since}` : 'off';
+  // ADR 0029: the ledger strip's own guard: it coming, going or changing mode starts it (plan review I1); ADR 0030: and
+  // the next-fare line coming or going, which moves the buttons under it (plan review M4)
+  const strip = S.view === 'glance' && ledgerUp(S) ? `${S.ledger.mode}:${S.ledger.since}:${adviceShown(S) ? 1 : 0}` : 'off';
   if (S.paintedStrip != null && strip !== S.paintedStrip) S.ledgerChangedAt = performance.now();
   S.paintedStrip = strip;
   const root = document.getElementById('app');

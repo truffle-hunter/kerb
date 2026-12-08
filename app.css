@@ -60,7 +60,12 @@ b, strong { font-weight: var(--w-bold); }
 .iconbtn svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Glance: recommendation : the rest in a φ : 1 split. Depth is tone only: no panels, rules or cards. */
-.glance { display: grid; grid-template-rows: 1.618fr 1fr; min-height: 0; }
+.glance { display: grid; grid-template-rows: 1.618fr 1fr; min-height: 0; container: glance / size; }
+/* C11 final review M1: on a glance too short for "Head to" and a two-line name above the fade, the name comes first;
+   the lead stays for screen readers */
+@container glance (max-height: 150px) {
+  .rec .lead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 /* Text that scrolls under the bar fades out before its edge instead of being sliced mid-glyph. */
 .glance { -webkit-mask-image: linear-gradient(to bottom, black calc(100% - var(--s4)), transparent);
   mask-image: linear-gradient(to bottom, black calc(100% - var(--s4)), transparent); }
@@ -159,7 +164,13 @@ b, strong { font-weight: var(--w-bold); }
 .ledger { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2) var(--s3); align-items: center;
   background: var(--surface); padding: var(--s3) var(--s4) 0; }
 .ledger .q { margin: 0; font-size: var(--t05); line-height: var(--lh05); color: var(--ink-dim); }
-.ledger.free > .q, .ledger > .channels, .ledger > .quietrow { grid-column: 1 / -1; }
+.ledger > .channels, .ledger > .quietrow { grid-column: 1 / -1; }
+/* C11 final review M1: Free since and "Dropped off again" (the Free time and its correction) share a row, as End shift and
+   Keep going do (C10), so a three-line next-fare line leaves the pick in view at 360 x 640 */
+.ledger.free > .q { grid-column: 1; font-size: var(--t0); line-height: var(--lh0); }
+.ledger.free > .quietrow { grid-column: 2; margin: 0 calc(-1 * var(--s2)) 0 0; }
+/* ADR 0030: the next-fare line over "Free since": text, not a control, in full ink so it reads as the advice */
+.ledger .advice { grid-column: 1 / -1; margin: 0; font-size: var(--t0); line-height: var(--lh0); color: var(--ink); overflow-wrap: break-word; }
 .ledger .channels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
 .ledger .channels .btn { min-width: 0; }
 /* End shift's meter boxes (ADR 0029): hires and fares side by side, whole numbers */
@@ -172,7 +183,9 @@ b, strong { font-weight: var(--w-bold); }
 .meter input { font: inherit; font-size: var(--t05); font-variant-numeric: tabular-nums; min-height: 44px; width: 100%; box-sizing: border-box;
   padding: 0 var(--s3); color: var(--ink); background: var(--bg); border: 2px solid var(--line-strong); border-radius: var(--radius-s); }
 /* Reminders (ADR 0008): quiet lines on the idle bar, still full-size tap targets. */
-.reminders { display: flex; flex-wrap: wrap; gap: 0 var(--s4); margin: calc(-1 * var(--s1)) calc(-1 * var(--s2)) 0; }
+/* C11 final review M1: two share a row, 1 : φ, the wider last, so the fatigue line keeps two lines; one alone, or a third, takes the row */
+.reminders { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.618fr); gap: 0 var(--s3); margin: calc(-1 * var(--s1)) calc(-1 * var(--s2)) 0; }
+.reminders > .nudge:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .nudge { text-align: left; background: none; border: 0; color: var(--ink-dim); font: inherit; font-size: var(--t0); min-height: 44px;
   text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 4px; cursor: pointer; padding: 0 var(--s2); }
 
