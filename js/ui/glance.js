@@ -3,7 +3,7 @@ import { h, iconButton, fmtKm, legalLine, minutesAgo } from './dom.js';
 import { bearingDeg, cardinal } from '../engine/geo.js';
 import { navUrl } from '../platform/nav.js';
 import { hhmm, dublinParts } from '../engine/time.js';
-import { backupDue } from '../engine/export.js';
+import { backupDue, backupNudge } from '../engine/export.js';
 import { ownHistory, historyLine } from '../engine/history.js';
 import { demoteLine } from '../engine/demote.js';
 import { reasonText } from '../engine/demand.js';
@@ -241,17 +241,43 @@ function idleBar(S, A) {
     reminders(S, A));
 }
 
-/** End shift (ADR 0010), opened from the chip: parked, two taps; "Keep going" closes it. */
+/** ADR 0029: the Next fare ledger is drawn only parked (still) on shift, with no rank wait open and End shift shut. */
+export const ledgerUp = (S) => !!(S.shift && S.still && S.logger.mode === 'idle' && S.shiftView !== 'end' && S.data.params.ledger);
+
+/** The Next fare ledger (ADR 0029): Dropped off, then how the next fare came. A strip over the idle bar, its own row of
+ * the shell, so it takes its room from the middle and nothing in the bar moves when it comes and goes (plan review I7).
+ * Each button carries the mark it was drawn for: a tap landing after the strip changed writes nothing (ADR 0020). */
+function ledgerStrip(S, A) {
+  if (!ledgerUp(S)) return null;
+  const L = S.ledger;
+  if (L.mode !== 'free') {
+    return h('section', { class: 'ledger', 'data-test': 'ledger-row', 'aria-label': 'Next fare' },
+      h('p', { class: 'q', 'data-test': 'ledger-q' }, 'Fare done? Tap when you drop off.'),
+      h('button', { class: 'btn', 'data-test': 'btn-free', onclick: () => A.free(L.since) }, 'Dropped off'));
+  }
+  const ch = (c, label) => h('button', { class: 'btn', 'data-test': `btn-hired-${c}`, onclick: () => A.hired(c, L.since) }, label);
+  return h('section', { class: 'ledger free', 'data-test': 'ledger-row', 'aria-label': 'Next fare' },
+    h('p', { class: 'q', 'data-test': 'ledger-q' }, `Free since ${hhmm(new Date(L.since))}. Next fare:`),
+    h('div', { class: 'channels', role: 'group', 'aria-label': 'Next fare' }, ch('hail', 'Hail'), ch('app', 'App'), ch('phone', 'Phone')),
+    quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-free-again', onclick: () => A.free(L.since) }, 'Dropped off again')));
+}
+
+/** End shift (ADR 0010), opened from the chip: parked, two taps; "Keep going" closes it. ADR 0029: the meter's hires and
+ * fares first, if he fills either (whole numbers; an unreadable box is ignored). */
 function endShiftBar(S, A) {
-  return h('footer', { class: 'bar idle shiftbar', 'data-test': 'shift-bar' },
+  return h('footer', { class: 'bar idle shiftbar ending', 'data-test': 'shift-bar' },
     h('p', { class: 'q timerstatus', 'data-test': 'shift-status' }, `On shift since ${hhmm(new Date(S.shift.start))} · ${hm(minsOn(S))}`),
     // ADR 0015: what is still to come in the next 3 hours, never from the first fatigue mark (S.toCome is null then);
     // each item stays whole and the line wraps between them
     S.toCome && S.toCome.length ? h('p', { class: 'q tocome', 'data-test': 'shift-tocome' }, 'Still to come: ',
       S.toCome.flatMap((r, i) => [i ? ' · ' : null, h('span', { class: 'tcitem' }, r.short)])) : null,
-    h('button', { class: 'btn', 'data-test': 'btn-shift-end', onclick: A.endShift }, 'End shift'),
+    h('div', { class: 'meter' }, meterBox(S, 'hires', 'Meter hires'), meterBox(S, 'fares', 'Meter fares €')),
+    h('button', { class: 'btn', 'data-test': 'btn-shift-end', onclick: () => A.endShift() }, 'End shift'),
     quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-shift-keep', onclick: A.keepGoing }, 'Keep going')));
 }
+
+const meterBox = (S, key, label) => h('label', {}, label, h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off',
+  'data-test': `meter-${key}`, value: S.meterText[key], oninput: (e) => { S.meterText[key] = e.target.value; } }));
 
 /** Off shift (ADR 0010): nothing is logged. One tap starts the shift; stopped at a rank, the line offers it there (and
  * the wait still counts from the start of the stop). A shift that ended in the last 12 hours shows its summary, with
@@ -288,8 +314,7 @@ function reminders(S, A) {
   const b = backupDue(S.waits, S.lastBackup, S.now, { persisted: S.persisted, startHour: S.data.params.demand.service_day_start_hour, events: S.events,
     ...(S.shifts.length ? { onShift: !!S.shift, shiftEnd: ended.length ? ended[ended.length - 1].end : null } : {}) });
   const items = [];
-  if (b.due) items.push(h('button', { class: 'nudge', 'data-test': 'backup-nudge', onclick: A.openLog },
-    `${b.count} wait${b.count === 1 ? '' : 's'} not backed up`));
+  if (b.due) items.push(h('button', { class: 'nudge', 'data-test': 'backup-nudge', onclick: A.openLog }, backupNudge(b)));
   // automatic waits stay out of scoring and your history until confirmed; unanswered ones have no outcome
   const n = toCheck(S.waits, S.now).length;
   if (n) items.push(h('button', { class: 'nudge', 'data-test': 'check-nudge', onclick: A.openCheckLog }, `${n} wait${n === 1 ? '' : 's'} to check`));
@@ -299,5 +324,5 @@ function reminders(S, A) {
 }
 export function glance(S, A, parts) {
   const from = S.fix ? [S.fix.lon, S.fix.lat] : S.ocb;
-  return [header(S, A, parts), h('main', { class: 'glance' }, recBlock(S, A, from), restBlock(S, A)), loggerBar(S, A)];
+  return [header(S, A, parts), h('main', { class: 'glance' }, recBlock(S, A, from), restBlock(S, A)), ledgerStrip(S, A), loggerBar(S, A)].filter(Boolean);
 }

@@ -3,13 +3,14 @@
 import { serviceDate } from './stats.js';
 export const CSV_HEADER = 'stand,joined_at,ended_at,wait_min,outcome,censored,followed_top_pick,join_source,cabs_ahead,people,demand_level,demand_score,model,params,bundle,confirmed,creeps,left_via,cabs_ahead_est,detect,off_shift,long'; // long: ADR 0017
 
-export function toJSON({ events, waits, meta, device, shifts = [], planOpens = [], arrival = [] }) {
+export function toJSON({ events, waits, meta, device, shifts = [], planOpens = [], arrival = [], spells = [] }) {
   // features tells readers this export may hold unconfirmed automatic waits and review edits (ADR 0005), and shifts
   // with waits marked off_shift (ADR 0010; the shifts are also derivable from the events)
   // and the times the Tonight sheet was opened (ADR 0015: kept in settings, not the event log, so no shift or wait reads them)
   // and the arrival-judging records (ADR 0022: Kerb's once-only switch-off and his own switch; beside the log for the same reason)
-  return JSON.stringify({ schema: 'kerb-log/1', device, meta: { ...meta, features: ['auto_join', 'review', 'shifts', 'plan_opens', 'verdict'] }, events, waits, shifts,
-    plan_opens: planOpens, arrival }, null, 1);
+  // and the Next fare spells (ADR 0029: derived from free/hired events and rank fares; a restore re-derives them)
+  return JSON.stringify({ schema: 'kerb-log/1', device, meta: { ...meta, features: ['auto_join', 'review', 'shifts', 'plan_opens', 'verdict', 'ledger'] }, events, waits, shifts,
+    plan_opens: planOpens, arrival, spells }, null, 1);
 }
 
 const cell = (v) => {
@@ -41,12 +42,17 @@ export function backupDue(waits, lastBackup, now, { persisted = null, startHour 
   for (const e of events) {
     const t = Date.parse(e.t);
     if (e.wait && !offShift.has(e.wait) && ['confirm', 'edit', 'void', 'trip'].includes(e.type) && t > after) changed.set(e.wait, Math.min(changed.get(e.wait) ?? t, t));
+    if ((e.type === 'free' || e.type === 'hired') && t > after) changed.set(`ledger:${e.t}`, t); // ADR 0029: only ever written on shift
   }
   if (!changed.size) return { due: false, days: 0, count: 0 };
+  const marks = [...changed.keys()].filter((k) => k.startsWith('ledger:')).length;
   const oldest = Math.min(...changed.values());
   const age = Math.floor((now - oldest) / 86400000);
   const shiftOver = persisted === false && (onShift === undefined
     ? serviceDate(new Date(oldest).toISOString(), startHour) < serviceDate(new Date(now).toISOString(), startHour) // no shifts yet
     : !onShift && !!shiftEnd && Date.parse(shiftEnd) >= oldest);
-  return { due: changed.size >= count || age >= days || shiftOver, days: age, count: changed.size };
+  return { due: changed.size >= count || age >= days || shiftOver, days: age, count: changed.size - marks, ...(marks ? { marks } : {}) };
 }
+
+/** The backup nudge's words: the waits not backed up, or the drop-offs when only ledger taps are (ADR 0029). */
+export const backupNudge = (b) => (b.count ? `${b.count} wait${b.count === 1 ? '' : 's'} not backed up` : 'Drop-offs not backed up');

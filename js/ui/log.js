@@ -73,7 +73,9 @@ export function log(S, A, parts) {
         : checking ? h('p', {}, 'Nothing left to check.')
         : h('p', {}, 'No waits logged yet. Leave Kerb on screen at a rank: in Auto it logs the wait by itself after 2 minutes; in Manual, tap "Start rank timer".'),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn', 'data-test': 'btn-export-json', onclick: A.exportJSON, disabled: !S.waits.length }, 'Back up log'),
+        // ADR 0029: drop-offs and meter figures are worth a backup on their own (the CSV is waits only)
+        h('button', { class: 'btn', 'data-test': 'btn-export-json', onclick: A.exportJSON,
+          disabled: !S.waits.length && !S.events.some((e) => e.type === 'free' || e.type === 'hired' || e.type === 'meter') }, 'Back up log'),
         h('button', { class: 'btn', 'data-test': 'btn-export-csv', onclick: A.exportCSV, disabled: !S.waits.length }, 'Export spreadsheet (CSV)')),
       // the backup file is also the file for scoring (ADR 0008); restoring adds what this phone doesn't have yet
       h('label', { class: 'btn filebtn' }, 'Restore from backup',

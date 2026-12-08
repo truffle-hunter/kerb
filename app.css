@@ -44,7 +44,7 @@ b, strong { font-weight: var(--w-bold); }
 
 /* App shell: exactly one screen tall; the logger bar is pinned at the bottom and the middle scrolls if it must (ADR 0006).
    The bar and sheets carry the bottom safe area themselves, so the bar's tone runs under the home indicator. */
-#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; grid-template-columns: minmax(0, 1fr); max-width: 560px; margin: 0 auto;
+#app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; grid-template-columns: minmax(0, 1fr); max-width: 560px; margin: 0 auto;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 #app > main { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 
@@ -153,6 +153,24 @@ b, strong { font-weight: var(--w-bold); }
   font-weight: var(--w-bold); font-variant-numeric: tabular-nums; }
 .shiftchip .roof { display: block; width: calc(2.5 * var(--s1)); height: calc(1.5 * var(--s1)); border-radius: var(--radius-xs); background: var(--accent); }
 .shiftchip.warn { color: var(--warn); }
+/* The Next fare ledger (ADR 0029): a strip over the idle bar while he is parked on shift. It is its own row of the shell
+   (the fourth), so it takes its room from the middle and nothing in the bar moves when it comes and goes. One tone with
+   the bar: the bar's top padding is the gap between them. */
+.ledger { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s2) var(--s3); align-items: center;
+  background: var(--surface); padding: var(--s3) var(--s4) 0; }
+.ledger .q { margin: 0; font-size: var(--t05); line-height: var(--lh05); color: var(--ink-dim); }
+.ledger.free > .q, .ledger > .channels, .ledger > .quietrow { grid-column: 1 / -1; }
+.ledger .channels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
+.ledger .channels .btn { min-width: 0; }
+/* End shift's meter boxes (ADR 0029): hires and fares side by side, whole numbers */
+.bar.shiftbar > .meter { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
+/* C10 final review I1: with the meter, End shift and Keep going share a row (confirm and its way back), so the bar fits
+   360 x 640 with Tonight's two items still to come */
+.bar.shiftbar.ending > .btn { grid-column: 1; }
+.bar.shiftbar.ending > .quietrow { grid-column: 2; margin: 0; }
+.meter label { display: grid; gap: var(--s1); font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
+.meter input { font: inherit; font-size: var(--t05); font-variant-numeric: tabular-nums; min-height: 44px; width: 100%; box-sizing: border-box;
+  padding: 0 var(--s3); color: var(--ink); background: var(--bg); border: 2px solid var(--line-strong); border-radius: var(--radius-s); }
 /* Reminders (ADR 0008): quiet lines on the idle bar, still full-size tap targets. */
 .reminders { display: flex; flex-wrap: wrap; gap: 0 var(--s4); margin: calc(-1 * var(--s1)) calc(-1 * var(--s2)) 0; }
 .nudge { text-align: left; background: none; border: 0; color: var(--ink-dim); font: inherit; font-size: var(--t0); min-height: 44px;

@@ -80,6 +80,9 @@ export function mergeEvents(local, incoming, { localDevice = null, fileDevice = 
  * by a newer join. Each gets an "unknown" outcome at its last sighting, marked uncertain, so it is neither dropped nor
  * resumed weeks later. Only for restore: on the phone, the open wait is the one being timed.
  */
+// ADR 0029: the Next fare ledger's events, written only with the logger idle, so never part of a wait
+const LEDGER = new Set(['free', 'hired', 'meter']);
+
 export function closeDanglingWaits(events) {
   const out = [];
   let open = null, last = null;
@@ -90,8 +93,8 @@ export function closeDanglingWaits(events) {
       open = e.t; last = e.detected_at || e.t;
     } else if (open && (e.type === 'outcome' || e.type === 'cancel' || (e.type === 'void' && e.wait === open))) {
       open = null;
-    } else if (open && !e.wait) {
-      last = e.t; // events of the open wait itself (reviews of other waits carry `wait` and don't count)
+    } else if (open && !e.wait && !LEDGER.has(e.type)) {
+      last = e.t; // events of the open wait itself (reviews of other waits carry `wait` and don't count; ledger taps are never in a wait)
     }
     out.push(e);
   }
@@ -123,8 +126,8 @@ export function closeDanglingShifts(events) {
   return out;
 }
 
-/** A log of its own: any event other than shift start, end or resume. */
-export const hasOwnLog = (events) => events.some((e) => !['shift_start', 'shift_end', 'shift_resume'].includes(e.type));
+/** A log of its own: any event other than shift start, end or resume, or a Next fare ledger event (ADR 0029). */
+export const hasOwnLog = (events) => events.some((e) => !['shift_start', 'shift_end', 'shift_resume'].includes(e.type) && !LEDGER.has(e.type));
 
 /** The Tonight openings of two logs merged by time, in order, the most recent `cap` kept (ADR 0015). Idempotent. */
 export function mergeOpens(local, incoming, cap = 2000) {

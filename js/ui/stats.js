@@ -5,6 +5,7 @@ import { dublinTime, hhmm } from '../engine/time.js';
 import { onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { wavesSplit } from '../engine/tonight.js';
 import { soloFor, soloCopy, effectFor, arrivalCopy } from '../engine/judge.js';
+import { spellsLine, coverageLine } from '../engine/ledger.js';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -40,6 +41,7 @@ export function stats(S, A, parts) {
     ts ? h('div', { 'data-test': 'stats-this-shift' }, h('h3', {}, `This shift: since ${hhmm(new Date(ts.start))}`), h('p', {}, line(ts))) : null,
     ls ? h('h3', {}, ls.start ? `Last shift: ${dayName(ls.date)}, ${hhmm(new Date(ls.start))}–${hhmm(new Date(ls.end))}` : `Last shift: ${dayName(ls.date)}`) : null,
     ls ? h('p', { 'data-test': 'stats-last-shift' }, line(ls)) : null,
+    dropOffs(S), // ADR 0029: outside the rank-wait block, so a driver with no rank waits still sees his spells
     st.total ? [
     h('h3', {}, 'By rank'),
     h('div', {}, st.byStand.map((b) => h('div', { class: 'statrow', 'data-test': 'stats-stand-row' },
@@ -60,6 +62,16 @@ export function stats(S, A, parts) {
     verdictSection(S),
     ] : null,
     h('p', { class: 'note' }, 'These are your past waits. They are not a forecast.'))];
+}
+
+/** ADR 0029: his spells from drop-off to next fare, past tense with a count, and his coverage against the meter. */
+function dropOffs(S) {
+  const P = S.data.params.ledger;
+  if (!P) return null;
+  const a = spellsLine(S.spells, P), b = coverageLine(S.spells, S.events, S.shifts);
+  if (!a && !b) return null;
+  return h('div', { 'data-test': 'stats-dropoffs' }, h('h3', {}, 'Drop-offs'),
+    a ? h('p', { 'data-test': 'stats-spells' }, a) : null, b ? h('p', { 'data-test': 'stats-coverage' }, b) : null);
 }
 
 /** ADR 0022: is Kerb helping? Plain words mapped from the verdict's kind; the report sentence stays in the log. */

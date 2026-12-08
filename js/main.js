@@ -11,6 +11,7 @@ import { recommend, score, nextPickMemo, twins } from './engine/demand.js';
 import { upcoming, nextImportant, triggersAround, timetableStatus } from './engine/triggers.js';
 import { initial as loggerInitial, step as loggerStep, deriveWaits, detectStand, autoStartFor } from './engine/logger.js';
 import { deriveShifts, currentShift, activityOf, lastActivity, shiftDue, tagWaits, onShiftMinutes } from './engine/shift.js';
+import { STILL0, stillness, ledgerState, deriveSpells, freeEvent, hiredEvent, meterEvent, shownRecord, nearIds, meterInput } from './engine/ledger.js';
 import { toJSON, toCSV } from './engine/export.js';
 import { arrivalCheck, arrivalOption, arrivalState } from './engine/judge.js';
 import { demotions, lastReports } from './engine/demote.js';
@@ -20,7 +21,7 @@ import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/ton
 import { longKindsAt, tripAsk } from './engine/longruns.js';
 import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
 import { sunElevation } from './ui/dom.js';
-import { glance } from './ui/glance.js';
+import { glance, ledgerUp } from './ui/glance.js';
 import { detail } from './ui/detail.js';
 import { why } from './ui/why.js';
 import { tonightSheet } from './ui/tonight.js';
@@ -62,6 +63,8 @@ const S = {
   reports: [], demoted: [], // ADR 0023: the last count of each join, and the demotions in force from his reports
   arrivalLog: [], // ADR 0022: arrival-judging records (Kerb's once-only switch-off, his own switch), beside the event log
   tripAsk: null, // ADR 0017: the fare the wait bar asks "long run (10 km+)?" about
+  // ADR 0029: the Next fare ledger. Stillness and the Free point live in memory only (never in carry or settings)
+  still: false, stillS: STILL0, freeP: null, ledger: { mode: 'none', since: null }, spells: [], meterText: { hires: '', fares: '' },
 };
 let worker = null, workerReady = false, workerFailed = false, loc = null, weatherAt = -Infinity, relayAt = -Infinity;
 // A sheet's Close goes Back through history, which lands later: a sheet opened in between waits for it, or that late
@@ -250,6 +253,8 @@ function refreshLog() {
   S.shift = currentShift(S.shifts);
   S.waits = tagWaits(deriveWaits(S.events), S.shifts);
   S.reports = lastReports(S.events); // ADR 0023
+  S.ledger = S.shift ? ledgerState(S.events, S.waits, S.shift.start) : { mode: 'none', since: null }; // ADR 0029
+  S.spells = deriveSpells(S.events, S.waits, S.shifts);
   refreshTrip();
   checkArrival();
 }
@@ -352,10 +357,28 @@ function startWorker() {
   worker.postMessage({ type: 'load', url: new URL('../data/graph.json', import.meta.url).href });
 }
 
+let stillTimer = null;
+/** ADR 0029: is the car still? Fed by every fix and tick, and by a one-shot timer at the moment it would become still
+ * (a parked phone may send no fix). Returns whether it changed. */
+function feedStill(f) {
+  const P = S.data && S.data.params.ledger;
+  if (!P) return false; // a data bundle from before p11 has no ledger: the strip never shows
+  const was = S.still, now = clockNow().getTime();
+  S.stillS = stillness(S.stillS, f ? { ...f, t: +f.t } : null, now, P);
+  S.still = S.stillS.still;
+  clearTimeout(stillTimer);
+  if (!S.still && S.stillS.anchor) {
+    const wait = S.stillS.anchor.since + P.still_s * 1000 - now;
+    if (wait >= 0) stillTimer = setTimeout(() => { if (feedStill(null)) render(); }, wait + 50);
+  }
+  return S.still !== was;
+}
+
 function onFix(f) {
   pickHeld = false;
   const wasOk = S.loc === 'ok';
   S.fix = f;
+  const stillChanged = feedStill(f);
   S.heading = nextHeading(S.heading, f); // the map's car (ADR 0011)
   S.fixLog.push({ accuracy: f.accuracy, speed: f.speed }); // Phone check: accuracy and speed only, in memory
   if (S.fixLog.length > 60) S.fixLog.shift();
@@ -383,7 +406,7 @@ function onFix(f) {
     seenChanged = !S.detected || d.stand !== S.detected.stand || d.detect !== S.detected.detect
       || JSON.stringify(a) !== JSON.stringify(S.autoStart);
   }
-  if (moved || !wasOk) { recompute(); render(); } else if (loggerChanged || seenChanged) render();
+  if (moved || !wasOk) { recompute(); render(); } else if (loggerChanged || seenChanged || stillChanged) render();
   else if (S.view === 'detail') drawDetailMap(document.getElementById('app'), S).catch(() => {}); // your car follows every fix: a blit, no render (ADR 0011)
 }
 
@@ -442,8 +465,18 @@ function onTick() {
   if (!checkShiftDue() && S.shift && !S.shiftDue && document.visibilityState === 'visible'
       && (S.loc !== 'ok' || S.logger.mode === 'waiting' || S.logger.mode === 'outcome')) beat();
   for (const f of hooks.tick || []) f();
+  feedStill(null);
   recompute();
   render();
+}
+
+// ADR 0029: a ledger tap writes only while the strip it was drawn on is still the one Kerb would draw (parked on shift,
+// no wait open, the same mark), and not within 600 ms of the strip changing under the finger (ADR 0020)
+function ledgerTap(since) {
+  if (!ledgerUp(S) || S.ledger.since !== since) { render(); return false; }
+  if (performance.now() - (S.ledgerChangedAt || 0) < 600) return false;
+  S.now = at();
+  return true;
 }
 
 const at = () => clockNow();
@@ -468,9 +501,41 @@ const A = {
     recompute();
     render();
   },
-  openShift() { S.shiftView = 'end'; render(); },
+  openShift() { S.shiftView = 'end'; S.meterText = { hires: '', fares: '' }; render(); },
   keepGoing() { S.shiftView = null; render(); },
-  endShift() { if (!S.shift) return; S.now = at(); endShiftAt(S.now.getTime(), 'tap', false); recompute(); render(); },
+  endShift() {
+    if (!S.shift) return;
+    S.now = at();
+    const hires = meterInput(S.meterText.hires), fares = meterInput(S.meterText.fares);
+    endShiftAt(S.now.getTime(), 'tap', false);
+    // ADR 0029: the meter's figures, after the logger's shift_end step and at the shift's end; an unreadable box is ignored
+    if (hires !== null || fares !== null) { record(meterEvent(S.now, hires, fares)); refreshLog(); }
+    S.meterText = { hires: '', fares: '' };
+    recompute();
+    render();
+  },
+  // ADR 0029: Dropped off (or again): a Free, with the hidden shadow of what Kerb advised at that moment
+  free(since) {
+    if (!ledgerTap(since)) return;
+    const shown = shownRecord(S.data.stands, S.now, S.ctx, S.km || fallbackKm(from()),
+      { permit: S.settings.permit, ...arrivalOption(S.arrivalLog), demote: S.demoted });
+    record(freeEvent(S.now, shown));
+    S.freeP = S.fix ? [S.fix.lon, S.fix.lat] : null;
+    refreshLog();
+    recompute();
+    render();
+  },
+  // ADR 0029: how the next fare came (a rank fare comes from the rank timer, never from here)
+  hired(channel, since) {
+    if (S.ledger.mode !== 'free') { render(); return; }
+    if (!ledgerTap(since)) return;
+    const p = S.fix ? [S.fix.lon, S.fix.lat] : null;
+    record(hiredEvent(S.now, channel, S.freeP && p ? distM(S.freeP, p) / 1000 : null, p ? nearIds(S.data.stands, p, S.data.params.ledger.near_m) : []));
+    S.freeP = null;
+    refreshLog();
+    recompute();
+    render();
+  },
   resumeShift() { // "Still on shift": undo an end within resume_max_min of when it happened
     const last = S.shifts[S.shifts.length - 1];
     if (S.shift || !last || !last.end || at() - Date.parse(last.end) > shiftP().resume_max_min * 60000) return;
@@ -573,7 +638,8 @@ const A = {
   async exportJSON() {
     const meta = { model: MODEL, params_version: S.data.params.version, bundle_version: S.data.meta.bundle_version, exported_at: at().toISOString() };
     const how = await exportFile(`kerb-waits-${dublinParts(at()).date}.json`,
-      toJSON({ events: S.events, waits: S.waits, meta, device: S.device, shifts: S.shifts, planOpens: S.planOpens, arrival: S.arrivalLog }), 'application/json');
+      toJSON({ events: S.events, waits: S.waits, meta, device: S.device, shifts: S.shifts, planOpens: S.planOpens, arrival: S.arrivalLog,
+        spells: deriveSpells(S.events, S.waits, S.shifts) }), 'application/json'); // ADR 0029
     if (how !== 'cancelled') { S.lastBackup = at().toISOString(); store.setSetting('lastBackup', S.lastBackup); render(); }
   },
   async restore(file) { // ADR 0008: add the backup's events this phone doesn't have; the same file twice changes nothing
@@ -697,6 +763,9 @@ function render() {
   // Typing in the ranks filter: don't rebuild the screen under the keyboard (iOS drops it); the list filters in place.
   if (S.view === 'ranks' && S.renderedView === 'ranks' && document.activeElement
       && document.activeElement.dataset && document.activeElement.dataset.test === 'ranks-filter') return;
+  // the same for End shift's meter boxes (ADR 0029): what he types is kept in S.meterText
+  if (S.view === 'glance' && S.shiftView === 'end' && document.activeElement && document.activeElement.dataset
+      && /^meter-/.test(document.activeElement.dataset.test || '')) return;
   gate.request();
 }
 
@@ -708,6 +777,10 @@ function paint() {
   const bar = `${S.logger.mode}:${!!S.tripAsk}`;
   if (S.paintedBar != null && bar !== S.paintedBar) S.barChangedAt = performance.now();
   S.paintedBar = bar;
+  // ADR 0029: the ledger strip's own guard: it coming, going or changing mode starts it (plan review I1)
+  const strip = S.view === 'glance' && ledgerUp(S) ? `${S.ledger.mode}:${S.ledger.since}` : 'off';
+  if (S.paintedStrip != null && strip !== S.paintedStrip) S.ledgerChangedAt = performance.now();
+  S.paintedStrip = strip;
   const root = document.getElementById('app');
   const before = root.querySelector(':scope > main'); // keep each screen's scroll position across re-renders (review fix)
   if (before && S.renderedView) S.scroll[S.renderedView] = before.scrollTop;
