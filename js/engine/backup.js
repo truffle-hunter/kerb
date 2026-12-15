@@ -21,7 +21,21 @@ export function parseBackup(text) {
     exportedAt: data.meta && typeof data.meta.exported_at === 'string' ? data.meta.exported_at : null,
     // ADR 0022: older backups have none; a malformed record is dropped, never fatal
     arrival: (Array.isArray(data.arrival) ? data.arrival : []).filter(validArrival)
-      .map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)))) };
+      .map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)))),
+    // ADR 0031: receipts he typed in, beside the log; older backups have none; only a receipt's own fields come in
+    receipts: (Array.isArray(data.fares && data.fares.receipts) ? data.fares.receipts : []).filter(validReceipt)
+      .map((r) => Object.fromEntries(RECEIPT_KEYS.filter((k) => r[k] != null).map((k) => [k, r[k]]))) };
+}
+
+const RECEIPT_KEYS = ['kind', 't', 'start', 'km', 'fare_cents', 'end'];
+const when = (v) => (typeof v === 'string' ? Date.parse(v) : NaN);
+
+/** A receipt (ADR 0031, design §8): {kind: 'receipt', t, start, km, fare_cents, end?}: km over 0 and up to 300 (By km's
+ * cap), the fare in whole cents, the finish (if given) not before the start. No place is ever part of one. */
+export function validReceipt(r) {
+  if (!r || typeof r !== 'object' || r.kind !== 'receipt' || Number.isNaN(when(r.t)) || Number.isNaN(when(r.start))) return false;
+  if (!(Number.isFinite(r.km) && r.km > 0 && r.km <= 300) || !(Number.isInteger(r.fare_cents) && r.fare_cents >= 0)) return false;
+  return r.end == null || when(r.end) >= when(r.start);
 }
 
 /** An arrival-judging record (ADR 0022): {t, on, by: 'driver'}, or Kerb's switch-off {t, on: false, by: 'kerb', n, …}.
@@ -40,6 +54,23 @@ export function mergeArrival(local, incoming) {
     if (!seen.has(k)) { seen.add(k); out.push(r); }
   }
   return out.sort((a, b) => Date.parse(a.t) - Date.parse(b.t));
+}
+
+/** Two phones' receipts merged (ADR 0031), as mergeArrival: each once, by start (stable), the newest 2000 kept. */
+export function mergeReceipts(local, incoming) {
+  const seen = new Set(), out = [];
+  for (const r of [...(local || []), ...(incoming || [])]) {
+    const k = canon(r);
+    if (!seen.has(k)) { seen.add(k); out.push(r); }
+  }
+  return out.sort((a, b) => Date.parse(a.start) - Date.parse(b.start)).slice(-2000);
+}
+
+/** How many receipts a merge brought in. mergeReceipts keeps the phone's own objects, so whatever is not one of them
+ * came from the file; a length difference would say 0 at the 2,000 cap (final review R8). */
+export function receiptsAdded(local, merged) {
+  const mine = new Set(local || []);
+  return merged.filter((r) => !mine.has(r)).length;
 }
 
 /** Canonical JSON (sorted keys), so the same event from either log compares equal. */

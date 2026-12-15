@@ -5,7 +5,9 @@ no private cache: only the public TFI timetables, the events list and the Dublin
 
 The three files are byte-identical to what tools/app/build_bundle.py writes for the same date, timetables and events
 (tests/py/test_refresh_dynamic.py). Then the service worker's generated block is rewritten and the site is checked.
-Run: python3 -I refresh_dynamic.py SITE --date YYYY-MM-DD --gtfs-dir DIR --events CSV --ferry ferry-slots-YYYY.txt
+With --fares it also reads which taxi fares order the Statute Book has (tools/fare/check_order.py, C12, ADR 0031) and
+writes it to meta.json as "fares"; a day it cannot be read keeps the last reading.
+Run: python3 -I refresh_dynamic.py SITE --date YYYY-MM-DD --gtfs-dir DIR --events CSV --ferry ferry-slots-YYYY.txt [--fares]
 """
 import argparse
 import datetime as dt
@@ -14,14 +16,17 @@ import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(HERE, os.pardir, "fare"))  # check_order.py: its sibling in .github/kerb/, tools/fare/ here
 import bundle_triggers as bt  # noqa: E402
 import check_bundle  # noqa: E402
 import write_sw  # noqa: E402
 
 
-def refresh(site, date, gtfs_dir, events_csv, ferry_path):
-    """Rewrite the three dynamic files of `site` for `date` and the site's sw.js; return the new meta."""
+def refresh(site, date, gtfs_dir, events_csv, ferry_path, observe=None):
+    """Rewrite the three dynamic files of `site` for `date` and the site's sw.js; return the new meta. `observe()`,
+    when given, returns today's fares reading or None (then the published one is kept)."""
     data = os.path.join(site, "data")
     files = {}
     for path in sorted(glob.glob(os.path.join(data, "*.json"))):
@@ -39,6 +44,9 @@ def refresh(site, date, gtfs_dir, events_csv, ferry_path):
         "triggers": {"from": trig["from"], "to": trig["to"]},
         "events": {"updated": events["updated"], "from": events["from"], "to": events["to"]},
     })
+    seen = observe() if observe else None
+    if seen:
+        meta["fares"] = seen
     files["meta.json"] = bt.dumps(meta)
     for name in ("triggers.json", "events.json", "meta.json"):
         with open(os.path.join(data, name), "wb") as fh:
@@ -54,15 +62,26 @@ def main():
     ap.add_argument("--gtfs-dir", required=True, help="folder with GTFS_Irish_Rail.zip and GTFS_LUAS.zip")
     ap.add_argument("--events", required=True, help="events CSV (the list of record)")
     ap.add_argument("--ferry", required=True, help="Dublin Port slot text, named ferry-slots-YYYY.txt")
+    ap.add_argument("--fares", action="store_true", help="read the fares order in force from the Statute Book (network)")
     a = ap.parse_args()
     date = dt.date.fromisoformat(a.date)
     site = os.path.abspath(a.site)
+    observe = None
+    if a.fares:
+        import check_order  # noqa: E402
+        with open(os.path.join(site, "data", "tariffs.json"), encoding="utf-8") as fh:
+            newest = max(json.load(fh)["orders"], key=lambda o: o["from"])
+        observe = lambda: check_order.observe(check_order.fetch_url, newest, date)  # noqa: E731
     try:
-        meta = refresh(site, date, a.gtfs_dir, a.events, a.ferry)
+        meta = refresh(site, date, a.gtfs_dir, a.events, a.ferry, observe)
     except (KeyError, FileNotFoundError, ValueError) as e:
         print(f"problem: refresh failed: {e!r}")
         sys.exit(1)
     print("bundle_version", meta["bundle_version"])
+    if a.fares:
+        f = meta.get("fares")
+        print(f"fares: {f['order']} from {f['from'] or 'a date not read'}, read {f['looked']}" if f
+              else "fares: never read (the Statute Book could not be read)")
     found = check_bundle.problems(site, date)
     for p in found:
         print("problem:", p)

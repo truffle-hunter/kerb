@@ -171,9 +171,9 @@ function lead(row, x) {
 }
 
 /** "{tariff} · {cabs} · {rain}" over [from, to] (spec §7). A zero-length span still meets its hourly step (plan review I1). */
-function hourLine(from, to, forecast, now, params) {
+function hourLine(from, to, forecast, now, params, cal) {
   const P = params.plan;
-  const tar = spans(from, to, (t) => tariffBand(t, P)), cab = spans(from, to, (t) => cabsOut(t, P));
+  const tar = spans(from, to, (t) => tariffBand(t, cal)), cab = spans(from, to, (t) => cabsOut(t, P)); // C12: the NTA calendar
   const tariff = `${cap(tar[0].value)} tariff${tar.slice(1).map((s) => `, then ${cap(s.value)} from ${hhmm(s.from)}`).join('')}`;
   const cabs = cab.length === 1 ? `${cab[0].value} cabs out (survey, not live)`
     : `${cab[0].value}${cab.slice(1).map((s) => `, then ${s.value}`).join('')} cabs out from ${cab.slice(1).map((s) => hhmm(s.from)).join(', ')} (survey, not live)`;
@@ -216,7 +216,7 @@ function strength(row, params) {
     + `ferry ${num(scale[5])} · train in ${num(scale[6])}. Every one is a guess until real waits are logged.`];
 }
 
-function quietDetail(key, gap, night, now, forecast, params) {
+function quietDetail(key, gap, night, now, forecast, params, cal) {
   const before = night.all.filter((r) => r.to < gap.to).sort((a, b) => b.to - a.to || b.from - a.from)[0];
   const after = night.all.filter((r) => r.from > gap.from).sort((a, b) => a.from - b.from)[0];
   const D = params.demand;
@@ -224,7 +224,7 @@ function quietDetail(key, gap, night, now, forecast, params) {
     key, kind: 'quiet', passed: false, title: `${hhmm(gap.from)}–${hhmm(gap.to)} Quiet · nothing scheduled`,
     lead: 'No let-out, train, tram, ferry or closing time falls here.',
     when: [`Kerb counts each timed item from ${spanWords(D.kernel_lead_min)} before it to ${spanWords(D.kernel_end_min)} after (a guess), so the gap runs from ${hhmm(gap.from)} to ${hhmm(gap.to)}.`],
-    ranks: null, go: null, whenGo: [null], hour: hourLine(gap.from, gap.to, forecast, now, params), around: null, strength: null, record: null,
+    ranks: null, go: null, whenGo: [null], hour: hourLine(gap.from, gap.to, forecast, now, params, cal), around: null, strength: null, record: null,
     bounds: [before ? `Before: ${clockOf(before)} ${before.title}.` : null, after ? `After: ${clockOf(after)} ${after.title}.` : null].filter(Boolean).join(' ') || null,
     footer: FOOTER,
   };
@@ -247,7 +247,7 @@ export function rowDetail({ ctx, now, forecast = null, waits = [], key, night = 
   const params = ctx.params, n = night || nightRows(ctx, now);
   if (key.startsWith('quiet|')) {
     const gap = n.gaps.find((g) => quietKey(g) === key) || lastHour(key, n, now, params);
-    return gap ? quietDetail(key, gap, n, now, forecast, params) : { key, passed: true, footer: FOOTER };
+    return gap ? quietDetail(key, gap, n, now, forecast, params, ctx.tariffs.calendar) : { key, passed: true, footer: FOOTER };
   }
   const row = n.all.find((r) => rowKey(r) === key);
   if (!row) return { key, passed: true, footer: FOOTER };
@@ -271,7 +271,7 @@ export function rowDetail({ ctx, now, forecast = null, waits = [], key, night = 
   const rec = row.recordKeys.length ? recordLine(rowRecord(waits, row, now)) || "Kerb shows your own waits at this once you've logged 3." : null;
   return {
     key, kind: row.kind, passed: false, title: `${clockOf(row)} ${row.title}`, lead: lead(row, x), when, ranks, go, whenGo,
-    hour: hourLine(row.from, row.to, forecast, now, params), around: around(row, n.all, params), strength: strength(row, params),
+    hour: hourLine(row.from, row.to, forecast, now, params, ctx.tariffs.calendar), around: around(row, n.all, params), strength: strength(row, params),
     record: rec ? { text: rec, note: RECORD_NOTE } : null, bounds: null, footer: FOOTER,
   };
 }

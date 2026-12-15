@@ -12,6 +12,7 @@ import { toCheck } from '../engine/stats.js';
 import { shiftSummary, onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { dwelling } from '../engine/logger.js';
 import { adviceLine } from '../engine/nextfare.js';
+import { fareBar, shortScreen } from './fare.js';
 
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -51,7 +52,8 @@ export function header(S, A, parts) {
         S.waits.some((w) => w.confirmed !== false) ? 'Demand is a guess · waits are yours' : 'Guess · no driver data yet'),
       h('span', { class: stale ? 'offline' : 'datastate', 'data-test': 'data-state' },
         stale ? 'Data out of date' : `Data ${shortDate(S.data.meta.built_at)}`),
-      S.updateReady ? h('button', { class: 'btn primary small', 'data-test': 'update-ready', onclick: () => location.reload() }, 'Update ready: reload') : null));
+      S.updateReady ? h('button', { class: 'btn primary small', 'data-test': 'update-ready', onclick: () => location.reload() }, 'Update ready: reload') : null),
+    S.data.params.fare && !shortScreen() ? fareBar(S, A) : null); // ADR 0031: one row under the header, on and off shift
 }
 
 function recBlock(S, A, from) {
@@ -117,6 +119,7 @@ function caution(S, s) {
 function restBlock(S, A) {
   const next = S.next;
   return h('section', { class: 'rest' },
+    S.data.params.fare && shortScreen() ? fareBar(S, A) : null, // ADR 0032: on a short screen, after the pick and Go
     S.loc === 'ok' ? null : h('p', { class: 'warn', 'data-test': 'location-label' },
       S.loc === 'off' ? "Location off, so distances are from O'Connell Bridge" : "Finding your location; distances are from O'Connell Bridge for now"),
     S.storageOk ? null : h('p', { class: 'warn', 'data-test': 'storage-warning' }, "Logs can't be saved on this browser: waits you log are lost when Kerb closes."),

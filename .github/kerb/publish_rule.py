@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""When the unattended refresh publishes (ADR 0019 §5, plan review ruling 2): when the published data was built 3 or
-more days ago, when a new timetable feed was taken, or when events rows were added. Otherwise nothing new is
-published, which keeps phone downloads rare and the data never more than 4 days old.
+"""When the unattended refresh publishes (ADR 0019 §5, plan review ruling 2): when the fares order read from the
+Statute Book changed (C12, ADR 0031: its order or start date, not the day it was read), when the published data was
+built 3 or more days ago, when a new timetable feed was taken, or when events rows were added. Otherwise nothing new
+is published, which keeps phone downloads rare and the data never more than 4 days old.
 Run: python -I publish_rule.py PUBLISHED_SITE STAGED_SITE --events-old CSV --events-new CSV
 It prints the decision and its reason, and in GitHub Actions writes publish=true|false to $GITHUB_OUTPUT.
 """
@@ -28,8 +29,19 @@ def took_feed(old_meta, new_meta, old_triggers, new_triggers):
     return shared(old_triggers) != shared(new_triggers)
 
 
+def _fares(meta):
+    """The order and start date a meta carries, or None when no reading was ever made (before C12, or after a full
+    deploy until the next refresh)."""
+    f = meta.get("fares")
+    return (f["order"], f["from"]) if f else None
+
+
 def should_publish(old_meta, new_meta, took_feed, added):
     """(publish?, reason)."""
+    seen = _fares(new_meta)
+    if seen and seen != _fares(old_meta):
+        when = f" from {seen[1]}" if seen[1] else ", start date not read"  # final review R4: a newer order, undated
+        return True, f"the fares order read changed: {seen[0]}{when}"
     age = (dt.date.fromisoformat(new_meta["built_at"]) - dt.date.fromisoformat(old_meta["built_at"])).days
     if age >= MAX_AGE_DAYS:
         return True, f"the published data was built {age} days ago"

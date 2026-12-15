@@ -6,6 +6,7 @@ import { onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { wavesSplit } from '../engine/tonight.js';
 import { soloFor, soloCopy, effectFor, arrivalCopy } from '../engine/judge.js';
 import { spellsLine, coverageLine } from '../engine/ledger.js';
+import { receiptsLine } from '../engine/fare.js';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -22,7 +23,7 @@ export function stats(S, A, parts) {
   const note = h('p', { class: 'note' }, "Kerb only sees ranks while it's on screen, so waits while another app was open are missing.");
   if (!st.total && !st.lastShift && !st.thisShift) {
     return [head, h('main', { class: 'sheet', 'data-test': 'stats' }, h('h2', {}, 'Your stats'), note,
-      h('p', {}, 'No waits yet. Leave Kerb on screen at a rank: it logs the wait by itself after 2 minutes.'))];
+      h('p', {}, 'No waits yet. Leave Kerb on screen at a rank: it logs the wait by itself after 2 minutes.'), fares(S))];
   }
   const ls = st.lastShift, ts = st.thisShift;
   const maxBand = Math.max(...st.byBand.map((b) => b.median || 0), 1);
@@ -42,6 +43,7 @@ export function stats(S, A, parts) {
     ls ? h('h3', {}, ls.start ? `Last shift: ${dayName(ls.date)}, ${hhmm(new Date(ls.start))}–${hhmm(new Date(ls.end))}` : `Last shift: ${dayName(ls.date)}`) : null,
     ls ? h('p', { 'data-test': 'stats-last-shift' }, line(ls)) : null,
     dropOffs(S), // ADR 0029: outside the rank-wait block, so a driver with no rank waits still sees his spells
+    fares(S), // ADR 0031: receipts are typed in apart from waits, so they show with no waits too
     st.total ? [
     h('h3', {}, 'By rank'),
     h('div', {}, st.byStand.map((b) => h('div', { class: 'statrow', 'data-test': 'stats-stand-row' },
@@ -62,6 +64,12 @@ export function stats(S, A, parts) {
     verdictSection(S),
     ] : null,
     h('p', { class: 'note' }, 'These are your past waits. They are not a forecast.'))];
+}
+
+/** ADR 0031: his receipts against Kerb's By-km range, in the past tense. */
+function fares(S) {
+  const line = receiptsLine(S.receipts || [], S.data.tariffs, S.data.params, S.data.meta);
+  return line ? h('div', { 'data-test': 'stats-fares' }, h('h3', {}, 'Fares you typed in'), h('p', { 'data-test': 'stats-receipts' }, line)) : null;
 }
 
 /** ADR 0029: his spells from drop-off to next fare, past tense with a count, and his coverage against the meter. */

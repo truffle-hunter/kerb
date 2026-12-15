@@ -14,8 +14,8 @@ export function renderState(S, view) {
     updateReady: !!S.updateReady,
     recChanged: !!S.changed,
     mapView: S.mapView || 'kerb', // the rank map's Kerb / Area view (ADR 0011)
-    why: !!S.why || !!S.tonight, // a sheet is open: "Why this rank?" (ADR 0013) or "Tonight" (ADR 0015), which opens the same way
-    drill: S.tonight && S.tonight.row ? S.tonight.row : S.tonight && S.tonight.long ? 'long' : null, // ADR 0016: the row whose detail the card shows; ADR 0017: Long runs
+    why: !!S.why || !!S.tonight || !!(S.fare && S.fare.open), // a sheet is open: "Why this rank?" (ADR 0013) or "Tonight" (ADR 0015) or Fare (ADR 0031), which open the same way
+    drill: S.tonight && S.tonight.row ? S.tonight.row : S.tonight && S.tonight.long ? 'long' : S.fare && S.fare.receipt ? 'receipt' : null, // ADR 0016: the row whose detail the card shows; ADR 0017: Long runs; ADR 0031: receipts
   };
 }
 

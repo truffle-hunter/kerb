@@ -5,6 +5,7 @@
 import { triggersAround, timetableStatus } from './triggers.js';
 import { dublinParts, dublinTime, addDays, hhmm } from './time.js';
 import { distM } from './geo.js';
+import { rateAt } from './meter.js';
 
 const MIN = 60000, HOUR = 3600000, DAY = 86400000;
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -115,14 +116,10 @@ export function quietGaps(rows, from, to, params) {
   return out.filter((g) => g.to - g.from >= q);
 }
 
-/** The public tariff band at t (spec §5): Special Sat and Sun 00:00-04:00, Premium all Sunday and 20:00-08:00,
- * Standard 08:00-20:00 Mon-Sat. Public holidays are not modelled. */
-export function tariffBand(t, P) {
-  const p = dublinParts(t), [s0, s1] = P.tariff.special_hours, [a, b] = P.tariff.standard_hours;
-  if ((p.weekday === 5 || p.weekday === 6) && p.hour >= s0 && p.hour < s1) return 'special';
-  if (p.weekday === 6) return 'premium';
-  return p.hour >= a && p.hour < b ? 'standard' : 'premium';
-}
+/** The public tariff band at t (spec §5): the rate the NTA's calendar gives (C12, ADR 0031): Special Sat and Sun
+ * 00:00-04:00, Premium all Sunday and 20:00-08:00, Standard 08:00-20:00 Mon-Sat, and the holidays of Table A5, so the
+ * strip and Fare never disagree. `cal` is tariffs.json's calendar (params.plan.tariff is no longer read). */
+export const tariffBand = (t, cal) => rateAt(t, cal);
 
 /** Many / some / few cabs out at t, from the NTA 2026 driver survey (Dublin % working per band). Not live. */
 export function cabsOut(t, P) {
@@ -341,7 +338,7 @@ export function tonightModel({ ctx, now, forecast, waits, shifts }) {
     ferryNote,
     title: `Tonight, ${dayLabel(w.date)}`, window: w, timetable, entries, rain: rain.text, card,
     cabs: stripText(spans(w.from, w.to, (t) => cabsOut(t, P)), false),
-    tariff: stripText(spans(w.from, w.to, (t) => tariffBand(t, P)), true),
+    tariff: stripText(spans(w.from, w.to, (t) => tariffBand(t, ctx.tariffs.calendar)), true),
     week: weekRows(ctx, fresh(forecast, now, P) ? forecast.steps : [], w.date, params),
     hours: yourHours(shifts, waits, now, w),
   };

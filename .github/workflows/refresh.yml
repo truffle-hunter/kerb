@@ -6,6 +6,9 @@
 # The last step turns a run red after publishing when the events list needs a hand session (recheck_events.py
 # --hand): a venue page gave no events, the add gate kept a 3Arena act out, a timed event within 14 days is on a
 # venue page but not in the list, the list has no event from today on, or it was last confirmed over 14 days ago.
+# The same step goes red when the fares need a full deploy (C12, ADR 0031; .github/kerb/check_order.py --gate): the
+# Statute Book has a fares order Kerb does not carry, a toll has no price for today, or the order has not been read
+# for over 7 days. The refresh reads the order every day and publishes the day its order or start date changes.
 name: refresh
 
 on:
@@ -95,12 +98,14 @@ jobs:
           mkdir -p "$STAGE"
           rsync -a --exclude .git --exclude .github --exclude README.md --exclude .nojekyll ./ "$STAGE"/
           python -I -B .github/kerb/refresh_dynamic.py "$STAGE" --date "$D" --gtfs-dir "$RUNNER_TEMP/gtfs" \
-            --events "$RUNNER_TEMP/events.csv" --ferry .github/kerb/ferry-slots-2026.txt
+            --events "$RUNNER_TEMP/events.csv" --ferry .github/kerb/ferry-slots-2026.txt --fares
           python -I -B - "$STAGE" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           t = json.load(open(sys.argv[1] + "/data/triggers.json"))
+          f = json.load(open(sys.argv[1] + "/data/meta.json")).get("fares")
           print("### Coverage")
           print(f"- Trains, trams and ferries {t['from']} to {t['to']}; ferry slot times known to {t['ferries_to']}")
+          print(f"- Fares order {f['order']} from {f['from'] or 'a date not read'}, read {f['looked']}" if f else "- Fares order: never read")
           PY
 
       - name: Smoke test the staged copy (real clock)
@@ -174,9 +179,11 @@ jobs:
           echo "::error::The refresh failed after publishing; its commit $SHA was reverted."
           exit 1
 
-      - name: Fail, after publishing, if the events list needs a hand session
+      - name: Fail, after publishing, if the events list needs a hand session or the fares a full deploy
         run: |
-          python -I -B - "$D" "$RUNNER_TEMP/events-hand.txt" <<'PY'
+          red=0
+          python -I -B .github/kerb/check_order.py --gate "$STAGE" --date "$D" || red=1
+          python -I -B - "$D" "$RUNNER_TEMP/events-hand.txt" <<'PY' || red=1
           import datetime as dt, json, sys
           today = dt.date.fromisoformat(sys.argv[1])
           updated = json.load(open("data/meta.json"))["events"]["updated"]
@@ -190,3 +197,4 @@ jobs:
               sys.exit(1)
           print(f"Events list confirmed {updated} ({age} days ago); nothing needs a hand session.")
           PY
+          exit $red

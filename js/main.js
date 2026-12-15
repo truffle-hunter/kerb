@@ -4,7 +4,7 @@ import { watch, setDevWhere } from './platform/location.js';
 import * as store from './platform/store.js';
 import { setKeepAwake, awakeHeld } from './platform/wake.js';
 import { exportFile } from './platform/share.js';
-import { dublinParts, hhmm, daysBetween } from './engine/time.js';
+import { dublinParts, dublinTime, hhmm, daysBetween } from './engine/time.js';
 import { status, isUsable } from './engine/legal.js';
 import { distM } from './engine/geo.js';
 import { recommend, score, nextPickMemo, twins } from './engine/demand.js';
@@ -17,7 +17,9 @@ import { toJSON, toCSV } from './engine/export.js';
 import { arrivalCheck, arrivalOption, arrivalState } from './engine/judge.js';
 import { demotions, lastReports } from './engine/demote.js';
 import { shadowOrder } from './engine/history.js';
-import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens, validArrival, mergeArrival } from './engine/backup.js';
+import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens, validArrival, mergeArrival, validReceipt, mergeReceipts, receiptsAdded } from './engine/backup.js';
+import { LOCK0, fareLock, wantHigh, parseKm, scoreReceipt } from './engine/fare.js';
+import { fareSheet, fareResult, lockInPlace, keptLine, receiptKey, SHORT } from './ui/fare.js';
 import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/tonight.js';
 import { longKindsAt, tripAsk } from './engine/longruns.js';
 import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
@@ -42,7 +44,7 @@ import { pressGate } from './ui/press.js';
 
 const OCB = [-6.2592, 53.3472]; // O'Connell Bridge: the reference point when location is off
 const MODEL = 'kerb-demand-2'; // ADR 0014: timed pulses and legality judged for the driver's arrival
-const FILES = ['stands', 'chains', 'rules', 'triggers', 'events', 'catchments', 'params', 'meta'];
+const FILES = ['stands', 'chains', 'rules', 'triggers', 'events', 'catchments', 'params', 'meta', 'tariffs']; // tariffs: C12, ADR 0031
 const MOVE_M = 25;
 const stats = { renders: 0, recomputes: 0, ticks: 0 };
 const WEATHER_EVERY_MS = 30 * 60000;
@@ -53,7 +55,7 @@ const weatherOn = !dev || new URLSearchParams(location.search).get('weather') ==
 const S = {
   ready: false, data: null, byId: {}, ctx: null, now: clockNow(), fix: null, loc: 'pending', km: null, kmRequested: null,
   recs: [], nowTop: null, pick: null, next: null, logger: loggerInitial(), events: [], waits: [], usableIds: new Set(),
-  settings: { nav: 'google', permit: false, theme: 'auto', keepAwake: false, relay: '', autoLog: true },
+  settings: { nav: 'google', permit: false, theme: 'auto', keepAwake: false, relay: '', autoLog: true, m50: 'tag' }, // m50: ADR 0031
   view: 'glance', detailId: null, weather: null, live: null, storageOk: true, firstRun: false, lastTop: null, changed: false,
   online: navigator.onLine, picker: false, openSource: null, timetable: { current: true, to: null }, eventsStale: false, updateReady: false, nearby: [], cabsAhead: null, lastReport: null, handoff: null, ocb: OCB, device: null,
   fixLog: [], offlineBootAt: null, lastBackup: null, persisted: null, check: null, restoreMsg: null, rankQuery: '', detailFrom: 'glance', logFilter: null, scroll: {}, renderedView: null, lastRender: null, motion: {}, // Phone check, backup (ADR 0008)
@@ -67,7 +69,10 @@ const S = {
   // ADR 0029: the Next fare ledger. Stillness and the Free point live in memory only (never in carry or settings)
   still: false, stillS: STILL0, freeP: null, ledger: { mode: 'none', since: null }, spells: [], meterText: { hires: '', fares: '' },
   freeAnchor: null, // ADR 0030: the stillness anchor the last Free was tapped at, in memory only: the line shows only there
+  // ADR 0031 (C12): Fare by km. What he typed and the lock live in memory only; receipts in settings, beside the log
+  fare: null, fareLock: 'unsure', lockS: LOCK0, fareHighUntil: 0, receipts: [],
 };
+const FARE0 = { open: false, receipt: false, kmText: '', adults: 1, booked: false, tolls: {}, at: 0, form: null, msg: '' };
 let worker = null, workerReady = false, workerFailed = false, loc = null, weatherAt = -Infinity, relayAt = -Infinity;
 // A sheet's Close goes Back through history, which lands later: a sheet opened in between waits for it, or that late
 // Back would close the new one (plan review C2). Cleared by the popstate, or after a second if none comes.
@@ -118,6 +123,60 @@ function shutTonightRow() {
   render();
   const el = document.querySelector(`[data-test="tonight-row-open"][data-key="${CSS.escape(key)}"]`);
   if (el) el.focus(); else focusTest('tonight-close');
+}
+
+/** Closes the Fare sheet (ADR 0031); what he typed stays for the bar (keptLine) and focus goes back to the bar. */
+function shutFare() {
+  blurFare();
+  S.fare = { ...S.fare, open: false, receipt: false };
+  applyHigh();
+  render();
+  focusTest('fare-bar');
+}
+
+/** Steps the receipts level back to the Fare sheet and gives focus back to its button. */
+function shutReceipt() {
+  if (!S.fare || !S.fare.receipt) return;
+  blurFare();
+  S.fare = { ...S.fare, receipt: false };
+  render();
+  focusTest('fare-receipt-open');
+}
+
+/** Whether an input on the Fare sheet has focus: the render guard then leaves the screen alone (iOS drops the keyboard
+ * when its input is replaced) and Fare's own actions change the sheet in place. */
+const fareFocused = () => !!(S.fare && S.fare.open && document.activeElement && document.activeElement.tagName === 'INPUT'
+  && /^(fare-km|receipt-)/.test((document.activeElement.dataset && document.activeElement.dataset.test) || ''));
+const blurFare = () => { if (fareFocused()) document.activeElement.blur(); };
+function fareRefresh() {
+  if (!fareFocused()) { render(); return; }
+  resultInPlace();
+}
+/** The open result, priced again for now, in place of the old one: the box he types in is left alone. */
+function resultInPlace() {
+  const old = document.querySelector('[data-test=fare-result]');
+  if (old) old.replaceWith(fareResult(S, A));
+}
+
+let highTimer = null;
+/** Precise fixes while a wait is open, near a rank, while the Fare sheet is open, and 30 s after a locked tap (ADR 0031). */
+function applyHigh() {
+  if (!loc || !S.data) return;
+  const p = S.fix ? [S.fix.lon, S.fix.lat] : null;
+  loc.setHigh(wantHigh({ waiting: S.logger.mode === 'waiting', nearRank: !!p && S.data.stands.some((s) => s.head && distM(p, s.head) <= 500),
+    fareOpen: !!(S.fare && S.fare.open), highUntil: S.fareHighUntil }, clockNow().getTime()));
+}
+
+/** ADR 0031: Fare's lock after a fix or a tick; returns whether its answer changed. A focused input learns of it in place. */
+function feedLock(f) {
+  const P = S.data && S.data.params;
+  if (!P || !P.fare) return false;
+  const r = fareLock(S.lockS, f, S.still, clockNow().getTime(), P.fare.lock, P.ledger.max_accuracy_m);
+  S.lockS = r.state;
+  if (r.lock === S.fareLock) return false;
+  S.fareLock = r.lock;
+  lockInPlace(document.getElementById('app'), S, A);
+  return true;
 }
 
 /** Steps Long runs back to Tonight's list (ADR 0017) and gives focus back to its button. */
@@ -371,7 +430,7 @@ function feedStill(f) {
   clearTimeout(stillTimer);
   if (!S.still && S.stillS.anchor) {
     const wait = S.stillS.anchor.since + P.still_s * 1000 - now;
-    if (wait >= 0) stillTimer = setTimeout(() => { if (feedStill(null)) render(); }, wait + 50);
+    if (wait >= 0) stillTimer = setTimeout(() => { const a = feedStill(null), b = feedLock(null); if (a || b) render(); }, wait + 50);
   }
   return S.still !== was;
 }
@@ -380,7 +439,7 @@ function onFix(f) {
   pickHeld = false;
   const wasOk = S.loc === 'ok';
   S.fix = f;
-  const stillChanged = feedStill(f);
+  const stillChanged = feedStill(f), lockChanged = feedLock(f); // ADR 0031: the lock reads the stillness just fed
   S.heading = nextHeading(S.heading, f); // the map's car (ADR 0011)
   S.fixLog.push({ accuracy: f.accuracy, speed: f.speed }); // Phone check: accuracy and speed only, in memory
   if (S.fixLog.length > 60) S.fixLog.shift();
@@ -397,7 +456,7 @@ function onFix(f) {
     if (a.active) beat();
   }
   const p = [f.lon, f.lat];
-  if (loc) loc.setHigh(S.logger.mode === 'waiting' || S.data.stands.some((s) => s.head && distM(p, s.head) <= 500));
+  applyHigh();
   const moved = !S.kmRequested || distM(S.kmRequested, p) >= MOVE_M;
   if (moved) requestKm();
   // the idle bar names the rank Kerb sees: re-render when that changes, not only every 25 m (review fix)
@@ -408,7 +467,7 @@ function onFix(f) {
     seenChanged = !S.detected || d.stand !== S.detected.stand || d.detect !== S.detected.detect
       || JSON.stringify(a) !== JSON.stringify(S.autoStart);
   }
-  if (moved || !wasOk) { recompute(); render(); } else if (loggerChanged || seenChanged || stillChanged) render();
+  if (moved || !wasOk) { recompute(); render(); } else if (loggerChanged || seenChanged || stillChanged || lockChanged) render();
   else if (S.view === 'detail') drawDetailMap(document.getElementById('app'), S).catch(() => {}); // your car follows every fix: a blit, no render (ADR 0011)
 }
 
@@ -468,6 +527,7 @@ function onTick() {
       && (S.loc !== 'ok' || S.logger.mode === 'waiting' || S.logger.mode === 'outcome')) beat();
   for (const f of hooks.tick || []) f();
   feedStill(null);
+  feedLock(null); // ADR 0031: five minutes without a sign makes the lock unsure
   recompute();
   render();
 }
@@ -645,7 +705,7 @@ const A = {
     const meta = { model: MODEL, params_version: S.data.params.version, bundle_version: S.data.meta.bundle_version, exported_at: at().toISOString() };
     const how = await exportFile(`kerb-waits-${dublinParts(at()).date}.json`,
       toJSON({ events: S.events, waits: S.waits, meta, device: S.device, shifts: S.shifts, planOpens: S.planOpens, arrival: S.arrivalLog,
-        spells: deriveSpells(S.events, S.waits, S.shifts) }), 'application/json'); // ADR 0029
+        spells: deriveSpells(S.events, S.waits, S.shifts), receipts: S.receipts }), 'application/json'); // ADR 0029; ADR 0031
     if (how !== 'cancelled') { S.lastBackup = at().toISOString(); store.setSetting('lastBackup', S.lastBackup); render(); }
   },
   async restore(file) { // ADR 0008: add the backup's events this phone doesn't have; the same file twice changes nothing
@@ -659,12 +719,21 @@ const A = {
     if (opens.length !== S.planOpens.length) { S.planOpens = opens; store.setSetting('planOpens', S.planOpens); }
     const arrival = mergeArrival(S.arrivalLog, b.arrival), arrivalNew = arrival.length !== S.arrivalLog.length; // ADR 0022
     if (arrivalNew) { S.arrivalLog = arrival; store.setSetting('arrivalLog', S.arrivalLog); }
+    // ADR 0031: receipts too, before "Nothing new" (Codex plan review 9), so a backup of receipts alone still comes in
+    const receipts = mergeReceipts(S.receipts, b.receipts), brought = receiptsAdded(S.receipts, receipts);
+    if (brought > 0) { S.receipts = receipts; store.setSetting('fareReceipts', S.receipts); }
     const wasEmpty = !hasOwnLog(S.events), before = S.waits.length; // shift events alone aren't a log (ADR 0010)
     const trips = (evs) => evs.filter((e) => e.type === 'trip').length, tripsBefore = trips(S.events); // ADR 0017
     const m = mergeEvents(S.events, b.events, { localDevice: S.device, fileDevice: b.device });
     // a wait left open in the backup (taken mid-wait) is closed at its last sighting, not resumed weeks later
     m.events = closeDanglingShifts(closeDanglingWaits(m.events)); // and a shift left open before a later start ends (ADR 0010)
-    if (!m.added) { if (arrivalNew) recompute(); S.restoreMsg = 'Nothing new: everything in this backup is already on this phone.'; render(); return; }
+    if (!m.added) {
+      if (arrivalNew) recompute();
+      S.restoreMsg = brought > 0 ? `Restored ${brought} receipt${brought === 1 ? '' : 's'}.`
+        : 'Nothing new: everything in this backup is already on this phone.';
+      render();
+      return;
+    }
     try { await store.replaceAll(m.events); } catch (e) {
       S.restoreMsg = "Couldn't save the restored log on this phone. Nothing was changed."; render(); return;
     }
@@ -759,7 +828,99 @@ const A = {
     if (history.state && history.state.kerbLong) sheetBack(); // its popstate finds the card already shut
     shutLong();
   },
+  // ADR 0031 (C12): Fare by km. The bar opens the sheet with the keyboard up; Back, Escape and the backdrop close it
+  openFare() {
+    if (S.fareLock === 'locked') { A.lockedTap(); return; } // Kerb never invites a moving driver to type
+    if (backPending) { reopen = () => A.openFare(); return; }
+    if (!(S.fare && S.fare.open)) history.pushState({ kerbFare: 1 }, '');
+    S.now = at();
+    S.fare = { ...(keptLine(S) ? S.fare : FARE0), open: true, receipt: false }; // a kept estimate reopens as it was
+    applyHigh();
+    render();
+    const box = document.querySelector('[data-test=fare-km]');
+    if (box) { box.focus(); box.select(); } // a kept km is selected, so typing a new one replaces it
+  },
+  closeFare() {
+    if (!S.fare || !S.fare.open) return;
+    if (backPending) { reopen = () => { if (history.state && history.state.kerbFare) sheetBack(); }; shutFare(); return; }
+    if (history.state && history.state.kerbFare) sheetBack(); // its popstate finds the sheet already shut
+    shutFare();
+  },
+  openReceipt() {
+    if (!S.fare || !S.fare.open || S.fare.receipt) return;
+    if (backPending) { reopen = () => A.openReceipt(); return; }
+    blurFare();
+    history.pushState({ kerbFare: 1, kerbReceipt: 1 }, '');
+    S.fare = { ...S.fare, receipt: true, form: S.fare.form || receiptForm(), msg: '' };
+    render();
+    focusTest('receipt-back');
+  },
+  closeReceipt() {
+    if (!S.fare || !S.fare.receipt) return;
+    if (history.state && history.state.kerbReceipt) sheetBack();
+    shutReceipt();
+  },
+  fareInput(text) {
+    if (!S.fare || !S.fare.open) return;
+    if (S.fareLock === 'locked') { const el = document.querySelector('[data-test=fare-km]'); if (el) el.value = S.fare.kmText; return; }
+    S.now = at();
+    S.fare = { ...S.fare, kmText: text, at: S.now.getTime() };
+    fareRefresh();
+  },
+  fareSet(patch) {
+    if (!S.fare || !S.fare.open) return;
+    S.now = at();
+    S.fare = { ...S.fare, ...patch, at: S.now.getTime() };
+    fareRefresh();
+  },
+  receiptField(name, value) { if (S.fare && S.fare.form && S.fareLock !== 'locked') S.fare.form = { ...S.fare.form, [name]: value }; },
+  addReceipt() {
+    if (!S.fare || !S.fare.receipt || S.fareLock === 'locked') return; // Enter in a box re-checks the lock too
+    const f = S.fare.form, P = S.data.params.fare;
+    const dt = (v) => (/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(v || '') ? dublinTime(v.slice(0, 10), v.slice(11, 16)) : null); // Dublin time
+    const start = dt(f.start), end = f.end ? dt(f.end) : null, k = parseKm(f.km, P.max_km);
+    const fare = /^\s*(\d+)(?:[.,](\d{1,2}))?\s*$/.exec(f.fare || '');
+    const msg = !start ? 'Type when the trip started.' : k.error ? k.error : !fare ? 'Type the fare in euro, e.g. 23.40.'
+      : f.end && (!end || end < start) ? 'The finish must be after the start.' : null;
+    const r = msg ? null : { kind: 'receipt', t: at().toISOString(), start: start.toISOString(), km: k.km,
+      fare_cents: +fare[1] * 100 + +(fare[2] || '0').padEnd(2, '0'), ...(end ? { end: end.toISOString() } : {}) };
+    if (!r || !validReceipt(r)) { S.fare = { ...S.fare, msg: msg || 'That receipt does not add up: check the boxes.' }; fareMsgInPlace(); return; }
+    S.receipts = mergeReceipts(S.receipts, [r]);
+    store.setSetting('fareReceipts', S.receipts);
+    const sc = scoreReceipt(r, S.data.tariffs, S.data.params, S.data.meta);
+    S.fare = { ...S.fare, form: receiptForm(), msg: `Saved: ${k.km} km, €${(r.fare_cents / 100).toFixed(2)}`
+      + (sc ? `, ${sc.where} Kerb's €${sc.low}–€${sc.high}.` : '. Not scored: Kerb has no fares for that date.') };
+    blurFare();
+    render();
+    focusTest('receipt-km');
+  },
+  removeReceipt(key) {
+    blurFare();
+    S.receipts = S.receipts.filter((r) => receiptKey(r) !== key);
+    store.setSetting('fareReceipts', S.receipts);
+    render();
+    if (!focusTest('receipt-remove')) focusTest('receipt-back');
+  },
+  // a tap on the locked bar asks for precise fixes for 30 s, so Kerb can see the car stop (design §7.1)
+  lockedTap() {
+    const ms = S.data.params.fare.lock.high_after_tap_s * 1000;
+    S.fareHighUntil = clockNow().getTime() + ms;
+    applyHigh();
+    clearTimeout(highTimer);
+    highTimer = setTimeout(applyHigh, ms + 50); // the window ends even when no fix comes (Codex plan review 8)
+  },
 };
+
+/** A fresh receipt form: started now (Dublin time), the rest empty. */
+function receiptForm() {
+  const p = dublinParts(at());
+  return { start: `${p.date}T${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`, km: '', fare: '', end: '' };
+}
+/** A receipt's message while one of its boxes has focus: set in place, so the keyboard stays. */
+function fareMsgInPlace() {
+  const el = document.querySelector('[data-test=receipt-msg]');
+  if (el && fareFocused()) el.textContent = S.fare.msg; else render();
+}
 
 const viewKey = () => (S.view === 'detail' ? `detail:${S.detailId}` : S.view);
 // ADR 0020: while a finger is down, a render only marks the paint as due, so the button under it is never replaced
@@ -772,6 +933,9 @@ function render() {
   // the same for End shift's meter boxes (ADR 0029): what he types is kept in S.meterText
   if (S.view === 'glance' && S.shiftView === 'end' && document.activeElement && document.activeElement.dataset
       && /^meter-/.test(document.activeElement.dataset.test || '')) return;
+  // and the Fare sheet's boxes (ADR 0031): Fare's actions change it in place, and the clock still reprices the open
+  // result (final review R1: typed at 07:30 and left focused, it showed Premium at 08:10)
+  if (fareFocused()) { resultInPlace(); return; }
   gate.request();
 }
 
@@ -805,7 +969,8 @@ function paint() {
     : S.view === 'settings' ? settings(S, A, parts) : glance(S, A, parts);
   // ADR 0013: the open sheet sits over the glance, which takes no taps or focus; its scroll survives the rebuild
   let sheet = null;
-  if (S.why && S.view === 'glance' && !S.firstRun) {
+  if (S.fare && S.fare.open && S.view === 'glance' && !S.firstRun) sheet = fareSheet(S, A); // ADR 0031: one sheet at a time
+  else if (S.why && S.view === 'glance' && !S.firstRun) {
     // a sheet that can't be built (e.g. data without params.explain) shuts and reports itself; the glance keeps updating
     try { sheet = why(S, A, from()); } catch (e) {
       S.why = null;
@@ -869,7 +1034,7 @@ async function boot() {
   }));
   const d = Object.fromEntries(FILES.map((f, i) => [f, loaded[i]]));
   S.data = { stands: d.stands.stands, chains: d.chains.chains, rules: d.rules.rules, triggers: d.triggers, events: d.events,
-    catchments: d.catchments, params: d.params, meta: d.meta };
+    catchments: d.catchments, params: d.params, meta: d.meta, tariffs: d.tariffs };
   S.byId = Object.fromEntries(S.data.stands.map((s) => [s.id, s]));
   // ADR 0012: the reviewed street photos (a committed asset beside the app, precached); none if the file can't load
   S.photos = await fetch('photos/photos.json').then((r) => (r.ok ? r.json() : {})).then((j) => j.photos || {}).catch(() => ({}));
@@ -883,6 +1048,7 @@ async function boot() {
   S.forecast = unpackForecast(saved.forecast); // ADR 0015: the last forecast, for Tonight offline (null if unreadable)
   S.planOpens = Array.isArray(saved.planOpens) ? saved.planOpens.filter((o) => o && typeof o.t === 'string') : [];
   S.arrivalLog = Array.isArray(saved.arrivalLog) ? saved.arrivalLog.filter(validArrival) : []; // before refreshLog (ADR 0022)
+  S.receipts = Array.isArray(saved.fareReceipts) ? saved.fareReceipts.filter(validReceipt) : []; // ADR 0031
   // Phone check: remember that Kerb has started with no signal (the offline test a driver does in aeroplane mode)
   S.offlineBootAt = navigator.onLine ? saved.offlineBootAt || null : clockNow().toISOString();
   if (!navigator.onLine) store.setSetting('offlineBootAt', S.offlineBootAt);
@@ -920,17 +1086,20 @@ async function boot() {
   addEventListener('online', () => { S.online = true; render(); });
   addEventListener('offline', () => { S.online = false; render(); });
   // ADR 0013/0015: the phone's Back and Escape close the open sheet; a sheet left open by a reload leaves no live entry
-  if (history.state && (history.state.kerbWhy || history.state.kerbTonight)) history.replaceState(null, '');
+  if (history.state && (history.state.kerbWhy || history.state.kerbTonight || history.state.kerbFare)) history.replaceState(null, '');
   addEventListener('popstate', () => {
     if (backPending) { settleBack(); return; } // the Back a Close asked for: the sheet is already shut
-    if (S.tonight && S.tonight.row) shutTonightRow(); // ADR 0016: Back steps out of a row's detail first
+    if (S.fare && S.fare.receipt) shutReceipt(); // ADR 0031: Back steps out of the receipts level first
+    else if (S.fare && S.fare.open) shutFare();
+    else if (S.tonight && S.tonight.row) shutTonightRow(); // ADR 0016: Back steps out of a row's detail first
     else if (S.tonight && S.tonight.long) shutLong(); // ADR 0017: and out of Long runs
     else if (S.why) shutWhy(); else if (S.tonight) shutTonight();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !(S.why || S.tonight)) return;
+    if (e.key !== 'Escape' || !(S.why || S.tonight || (S.fare && S.fare.open))) return;
     e.preventDefault();
-    if (S.why) A.closeWhy(); else if (S.tonight.row) A.closeTonightRow(); else if (S.tonight.long) A.closeLong(); else A.closeTonight();
+    if (S.fare && S.fare.receipt) A.closeReceipt(); else if (S.fare && S.fare.open) A.closeFare(); // ADR 0031
+    else if (S.why) A.closeWhy(); else if (S.tonight.row) A.closeTonightRow(); else if (S.tonight.long) A.closeLong(); else A.closeTonight();
   });
   applyAwake();
   recompute();
@@ -971,6 +1140,7 @@ window.__kerb = {
 
 // A rotation or resize changes the map's width: repaint it at the new size without waiting for a fix (review fix)
 addEventListener('resize', () => { if (S.view === 'detail') drawDetailMap(document.getElementById('app'), S).catch(() => {}); });
+matchMedia(SHORT).addEventListener('change', () => render()); // ADR 0032: the Fare bar moves when the screen crosses 700 px
 
 boot().catch((e) => {
   document.getElementById('app').textContent = `Kerb couldn't start: ${e.message}. Reload when you have signal.`;

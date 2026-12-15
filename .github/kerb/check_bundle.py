@@ -19,9 +19,10 @@ EXPLAIN_KEYS = ("min_share", "max_triggers", "busy", "quiet", "close_call", "sam
 RANK_KEYS = ("k_km", "n", "drive_kmh", "arrival")
 PLAN_KEYS = ("forecast_max_age_h", "quiet_min", "max_rows", "end_shift_ahead_h", "dots", "stadium_weight", "night_from_hour",
              "night_to_hour", "ferry_gap_min", "cabs_out", "tariff")
+FARE_KEYS = ("traffic", "max_km", "soon_min", "keep_min", "lock")  # C12, ADR 0031
 LONG_KEYS = ("km", "airport", "hotel", "trains", "dart", "km_from_airport", "km_to_airport", "nightbus", "record", "trip_prompt_h")
 FILES = ("stands.json", "chains.json", "rules.json", "graph.json", "streets.json", "mapctx.json", "triggers.json",
-         "events.json", "catchments.json", "params.json", "meta.json")
+         "events.json", "catchments.json", "params.json", "tariffs.json", "meta.json")
 
 
 def _load(stage):
@@ -69,6 +70,10 @@ def problems(stage, today):
     missing = ["long"] if not isinstance(long, dict) else [k for k in LONG_KEYS if k not in long]
     if missing:  # ADR 0017: the Long runs card needs its windows, stands, airport km and night-bus facts
         found.append(f"params.json: long block lacks {', '.join(missing)}")
+    fare = files["params.json"][1].get("fare")
+    missing = ["fare"] if not isinstance(fare, dict) else [k for k in FARE_KEYS if k not in fare]
+    if missing:  # ADR 0031: By km needs its traffic guess, the km cap, the rate-change and keep windows and the lock
+        found.append(f"params.json: fare block lacks {', '.join(missing)}")
     if len(files["stands.json"][1].get("stands", [])) < 100:
         found.append("stands.json: fewer than 100 stands")
     with open(os.path.join(stage, "sw.js"), encoding="utf-8") as fh:

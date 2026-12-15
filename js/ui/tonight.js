@@ -211,7 +211,7 @@ export function tonightSheet(S, A) {
     h('p', { class: 'tnrain', 'data-test': 'tonight-rain' }, m.rain),
     h('dl', { class: 'tnfacts' },
       fact('Cabs out (NTA 2026 survey, not live)', m.cabs, 'tonight-cabs'),
-      fact('Tariff (public holidays and special nights not included)', m.tariff, 'tonight-tariff')),
+      fact('Tariff (NTA calendar, public holidays included)', m.tariff, 'tonight-tariff')),
     h('h3', {}, 'This week'),
     h('ol', { class: 'tnweeks' }, m.week.map(weekRow)),
     m.hours.length ? [h('h3', {}, 'Your hours'),

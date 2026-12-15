@@ -409,3 +409,34 @@ textarea.report { font: inherit; font-size: var(--t0); line-height: var(--lh0); 
 .tngonow { color: var(--warn); font-size: var(--t0); font-weight: var(--w-bold); }
 .tngo .tngotwin { font-size: var(--t0); }
 .lrentry .tngolist { margin: var(--s1) 0; }
+
+/* Fare by km (ADR 0031, C12; spec docs/superpowers/specs/2026-12-14-kerb-fare-estimate-design.md §7). The bar is one
+   --h-tonal row under the header, on and off shift. Under 700 px high it follows the pick and Go instead (ADR 0032: at
+   360 x 640 any 44 px target above the pick pushed its name or Go out of view; the plan's header icon cost 21-44 px). */
+.farebar { flex: 1 1 100%; display: flex; align-items: center; min-height: var(--h-tonal); margin: var(--s2) 0 var(--s1); padding: 0 var(--s4);
+  border: 0; border-radius: var(--radius-m); background: var(--control); color: var(--ink); cursor: pointer; text-align: left;
+  font-size: var(--t05); line-height: var(--lh05); font-weight: var(--w-bold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.farebar.locked { background: var(--surface); font-weight: var(--w-body); }
+.farebar:focus-visible, .btn.chip:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.rest > .farebar { flex: none; margin: 0 0 var(--s2); }  /* first in the rest's column: it must not stretch */
+/* The sheet: title, the km box with its parked line, the result (the only part that scrolls), Close. */
+.overlay.fare .card { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.farehead { display: grid; gap: var(--s2); }
+.farekm, .receiptform label { display: grid; gap: var(--s1); font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
+.overlay.fare input { font: inherit; font-size: var(--t1); font-variant-numeric: tabular-nums; min-height: var(--h-tonal); width: 100%; box-sizing: border-box;
+  padding: 0 var(--s3); color: var(--ink); background: var(--bg); border: 2px solid var(--line-strong); border-radius: var(--radius-s); }
+.overlay.fare .receiptform input { font-size: var(--t05); }
+.overlay.fare input[readonly] { border-style: dashed; color: var(--ink-dim); }
+.fareparked { margin: 0; font-size: var(--t05); line-height: var(--lh05); color: var(--ink); }
+.fareparked:empty { display: none; }
+.fareresult { display: grid; gap: var(--s2); align-content: start; }
+.whybody .farerange { font-size: var(--t2); line-height: var(--lh2); font-weight: var(--w-bold); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.whybody .farelabel { color: var(--ink-dim); }
+.farectl { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin-top: var(--s2); }
+.farectllabel { font-size: var(--t05); }
+.farechips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.btn.chip { min-height: var(--h-quiet); min-width: 44px; padding: 0 var(--s3); font-size: var(--t05); font-weight: var(--w-body); }
+.btn.chip[aria-pressed="true"] { background: var(--ink); color: var(--bg); font-weight: var(--w-bold); }
+.receiptform { display: grid; gap: var(--s3); }
+.whybody .btn.primary { justify-self: stretch; }
+.receiptrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s3); font-size: var(--t0); line-height: var(--lh0); }

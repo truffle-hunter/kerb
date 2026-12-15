@@ -19,6 +19,9 @@ export function settings(S, A, parts) {
       h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-test': 'set-autolog', checked: st.autoLog !== false, onchange: (e) => A.setSetting('autoLog', e.target.checked) }),
         'Log rank waits automatically (after 2 minutes at a rank, while Kerb is on screen; same as the Auto / Manual switch)'),
       ...arrivalSetting(S, A),
+      h('label', {}, 'M50 toll account (prices the M50 chip in Fare)', // ADR 0031: TII's 2026 tolls for a car
+        h('select', { 'data-test': 'set-m50', onchange: (e) => A.setSetting('m50', e.target.value) },
+          opt('tag', 'Tag account', st.m50 || 'tag'), opt('video', 'Video account', st.m50 || 'tag'), opt('none', 'No account', st.m50 || 'tag'))),
       h('label', {}, 'Theme',
         h('select', { 'data-test': 'set-theme', onchange: (e) => A.setSetting('theme', e.target.value) },
           opt('auto', 'Automatic (dark after sunset)', st.theme), opt('dark', 'Night', st.theme), opt('light', 'Day / low sun', st.theme))),
