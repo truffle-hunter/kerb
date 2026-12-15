@@ -22,7 +22,7 @@ PLAN_KEYS = ("forecast_max_age_h", "quiet_min", "max_rows", "end_shift_ahead_h",
 FARE_KEYS = ("traffic", "max_km", "soon_min", "keep_min", "lock")  # C12, ADR 0031
 LONG_KEYS = ("km", "airport", "hotel", "trains", "dart", "km_from_airport", "km_to_airport", "nightbus", "record", "trip_prompt_h")
 FILES = ("stands.json", "chains.json", "rules.json", "graph.json", "streets.json", "mapctx.json", "triggers.json",
-         "events.json", "catchments.json", "params.json", "tariffs.json", "meta.json")
+         "events.json", "catchments.json", "params.json", "tariffs.json", "places.json", "meta.json")
 
 
 def _load(stage):

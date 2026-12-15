@@ -19,7 +19,8 @@ import { demotions, lastReports } from './engine/demote.js';
 import { shadowOrder } from './engine/history.js';
 import { parseBackup, mergeEvents, closeDanglingWaits, closeDanglingShifts, hasOwnLog, mergeOpens, validArrival, mergeArrival, validReceipt, mergeReceipts, receiptsAdded } from './engine/backup.js';
 import { LOCK0, fareLock, wantHigh, parseKm, scoreReceipt } from './engine/fare.js';
-import { fareSheet, fareResult, lockInPlace, keptLine, receiptKey, SHORT } from './ui/fare.js';
+import { fareSheet, fareResult, lockInPlace, keptLine, receiptKey, fareFrom, AT_RANK_M } from './ui/fare.js';
+import { readQuery } from './engine/places.js';
 import { tonightCard, stillToCome, endShiftLine, waveKeysAt } from './engine/tonight.js';
 import { longKindsAt, tripAsk } from './engine/longruns.js';
 import { CARRY_MAX_MIN, packCarry, unpackCarry, handoffStamp, countsAt } from './engine/carry.js';
@@ -71,8 +72,14 @@ const S = {
   freeAnchor: null, // ADR 0030: the stillness anchor the last Free was tapped at, in memory only: the line shows only there
   // ADR 0031 (C12): Fare by km. What he typed and the lock live in memory only; receipts in settings, beside the log
   fare: null, fareLock: 'unsure', lockS: LOCK0, fareHighUntil: 0, receipts: [],
+  // ADR 0033 (C13): Where to. The index lives in the worker; its hubs and his recent places (settings, never the backup) here
+  places: 'loading', placesHubs: [], placeRecents: [], noPick: { n: 0, since: null },
 };
-const FARE0 = { open: false, receipt: false, kmText: '', adults: 1, booked: false, tolls: {}, at: 0, form: null, msg: '' };
+const FARE0 = { open: false, receipt: false, kmText: '', adults: 1, booked: false, tolls: {}, at: 0, form: null, msg: '',
+  text: '', to: null, number: null, trip: null, kmEdited: false, origin: 'auto', found: null, // ADR 0033: Where to
+  searched: false, picked: false }; // design §5: a search that ends with no pick is counted, as a number only
+const RECENTS_MAX = 50;
+let searchSeq = 0, tripSeq = 0;
 let worker = null, workerReady = false, workerFailed = false, loc = null, weatherAt = -Infinity, relayAt = -Infinity;
 // A sheet's Close goes Back through history, which lands later: a sheet opened in between waits for it, or that late
 // Back would close the new one (plan review C2). Cleared by the popstate, or after a second if none comes.
@@ -128,7 +135,12 @@ function shutTonightRow() {
 /** Closes the Fare sheet (ADR 0031); what he typed stays for the bar (keptLine) and focus goes back to the bar. */
 function shutFare() {
   blurFare();
-  S.fare = { ...S.fare, open: false, receipt: false };
+  // ADR 0033: how often search failed him decides OQ3; the words are never kept. Km he typed is not a failed search.
+  if (S.fare.searched && !S.fare.picked && readQuery(S.fare.text).mode !== 'km') {
+    S.noPick = { n: S.noPick.n + 1, since: S.noPick.since || S.now.toISOString() };
+    store.setSetting('placesNoPick', S.noPick);
+  }
+  S.fare = { ...S.fare, open: false, receipt: false, searched: false };
   applyHigh();
   render();
   focusTest('fare-bar');
@@ -146,7 +158,7 @@ function shutReceipt() {
 /** Whether an input on the Fare sheet has focus: the render guard then leaves the screen alone (iOS drops the keyboard
  * when its input is replaced) and Fare's own actions change the sheet in place. */
 const fareFocused = () => !!(S.fare && S.fare.open && document.activeElement && document.activeElement.tagName === 'INPUT'
-  && /^(fare-km|receipt-)/.test((document.activeElement.dataset && document.activeElement.dataset.test) || ''));
+  && /^(fare-km|fare-to|receipt-)/.test((document.activeElement.dataset && document.activeElement.dataset.test) || ''));
 const blurFare = () => { if (fareFocused()) document.activeElement.blur(); };
 function fareRefresh() {
   if (!fareFocused()) { render(); return; }
@@ -408,14 +420,63 @@ function startWorker() {
     worker = new Worker(new URL('./route.worker.js', import.meta.url), { type: 'module' });
   } catch (e) {
     workerFailed = true; // straight-line distances (marked ~) remain
+    S.places = 'failed'; // ADR 0033: no search; he can still type the km
     return;
   }
-  worker.onerror = () => { workerFailed = true; };
+  worker.onerror = () => {
+    workerFailed = true;
+    S.places = 'failed';
+    if (S.fare && S.fare.to && !S.fare.trip) S.fare = { ...S.fare, trip: NO_ROADS };
+    fareRefresh();
+  };
   worker.onmessage = (e) => {
-    if (e.data.type === 'loaded') { workerReady = true; requestKm(); }
-    if (e.data.type === 'distances') { S.km = e.data.kmById; recompute(); render(); }
+    const d = e.data;
+    if (d.type === 'loaded') {
+      workerReady = true;
+      requestKm();
+      if (S.fare && S.fare.to && !S.fare.trip) { askTrip(); fareRefresh(); } // a recent he tapped before the roads loaded
+      worker.postMessage({ type: 'places', url: new URL('../data/places.json', import.meta.url).href }); // after the roads
+    }
+    if (d.type === 'distances') { S.km = d.kmById; recompute(); render(); }
+    if (d.type === 'placesFailed') { S.places = 'failed'; fareRefresh(); }
+    if (d.type === 'placesReady') { S.places = 'ready'; S.placesHubs = d.hubs; if (S.fare && S.fare.open) { askPlaces(); fareRefresh(); } }
+    if (d.type === 'found' && S.fare && d.seq === searchSeq) { S.fare = { ...S.fare, found: { ...d.result, text: d.text } }; fareRefresh(); }
+    if (d.type === 'trip' && S.fare && S.fare.to && d.seq === tripSeq) {
+      const t = d.result; // the km box starts at the road km, a rough km whole, or empty when there is no estimate
+      const kmText = S.fare.kmEdited ? S.fare.kmText : t.km == null ? '' : t.approx ? String(Math.round(t.km)) : t.km.toFixed(1);
+      S.fare = { ...S.fare, trip: { ...t, from: S.fare.tripFrom }, kmText }; // a km he typed himself stays
+      fareRefresh();
+    }
   };
   worker.postMessage({ type: 'load', url: new URL('../data/graph.json', import.meta.url).href });
+}
+
+/** ADR 0033: asks the worker for the places matching the box (words or an Eircode, from the second letter). */
+function askPlaces() {
+  const f = S.fare, q = readQuery(f.text);
+  if (S.places !== 'ready' || q.mode === 'km' || (q.mode === 'words' && (q.letters < 2 || !q.words.length))) return;
+  S.fare = { ...f, searched: true };
+  worker.postMessage({ type: 'search', seq: ++searchSeq, text: f.text, from: fareFrom(S).p,
+    recents: S.placeRecents.map(({ name, lon, lat }) => ({ name, lon, lat })) });
+}
+
+/** ADR 0033: asks the worker for the road km from where the trip starts to the place he picked. */
+function askTrip() {
+  if (!S.fare || !S.fare.to) return;
+  const o = fareFrom(S); // the price names where it was worked from (C13 final review)
+  if (!workerReady) { S.fare = { ...S.fare, tripFrom: o, trip: workerFailed ? NO_ROADS : null }; return; } // asked on 'loaded'
+  S.fare = { ...S.fare, tripFrom: o };
+  worker.postMessage({ type: 'trip', seq: ++tripSeq, from: o.p, to: [S.fare.to.lon, S.fare.to.lat], ends: S.fare.to.ends || null });
+}
+const NO_ROADS = { km: null, approx: true, off: 'noroad' }; // no road map at all: he types the km
+
+/** C13 final review: while the sheet shows a price, a change of where the trip starts (the first fix after a cold
+ * start, another rank, 100 m driven) asks for the km again; his own km stays his. */
+function fareFollow() {
+  const f = S.fare;
+  if (!f || !f.open || !f.to || f.kmEdited || !f.tripFrom) return;
+  const o = fareFrom(S), was = f.tripFrom;
+  if (o.id !== was.id || (o.id == null && distM(o.p, was.p) >= AT_RANK_M)) { askTrip(); fareRefresh(); }
 }
 
 let stillTimer = null;
@@ -456,6 +517,7 @@ function onFix(f) {
     if (a.active) beat();
   }
   const p = [f.lon, f.lat];
+  fareFollow();
   applyHigh();
   const moved = !S.kmRequested || distM(S.kmRequested, p) >= MOVE_M;
   if (moved) requestKm();
@@ -834,11 +896,13 @@ const A = {
     if (backPending) { reopen = () => A.openFare(); return; }
     if (!(S.fare && S.fare.open)) history.pushState({ kerbFare: 1 }, '');
     S.now = at();
-    S.fare = { ...(keptLine(S) ? S.fare : FARE0), open: true, receipt: false }; // a kept estimate reopens as it was
+    // a kept estimate reopens as it was; where the trip starts, as he chose it, holds for the session (ADR 0033)
+    S.fare = { ...(keptLine(S) ? S.fare : FARE0), open: true, receipt: false, origin: (S.fare && S.fare.origin) || 'auto' };
+    if (S.fare.to) askTrip(); // a kept place: the km from where he is now
     applyHigh();
     render();
-    const box = document.querySelector('[data-test=fare-km]');
-    if (box) { box.focus(); box.select(); } // a kept km is selected, so typing a new one replaces it
+    const box = document.querySelector('[data-test=fare-to]');
+    if (box) { box.focus(); box.select(); } // what is kept is selected, so typing anew replaces it
   },
   closeFare() {
     if (!S.fare || !S.fare.open) return;
@@ -860,13 +924,58 @@ const A = {
     if (history.state && history.state.kerbReceipt) sheetBack();
     shutReceipt();
   },
-  fareInput(text) {
+  // ADR 0033: the box takes a place, a street, an Eircode or the km; typing in it again leaves the place he picked
+  fareText(text) {
     if (!S.fare || !S.fare.open) return;
-    if (S.fareLock === 'locked') { const el = document.querySelector('[data-test=fare-km]'); if (el) el.value = S.fare.kmText; return; }
+    if (S.fareLock === 'locked') { const el = document.querySelector('[data-test=fare-to]'); if (el) el.value = S.fare.text; return; }
     S.now = at();
-    S.fare = { ...S.fare, kmText: text, at: S.now.getTime() };
+    const km = readQuery(text).mode === 'km';
+    const anew = S.fare.to ? { searched: false, picked: false } : {}; // typing again after a pick is a new search
+    S.fare = { ...S.fare, ...anew, text, kmText: km ? text : '', to: null, trip: null, number: null, kmEdited: false, at: S.now.getTime() };
+    askPlaces();
     fareRefresh();
   },
+  fareEnter() { // Enter picks the first place shown
+    const r = S.fare && S.fare.found;
+    if (!S.fare || S.fare.to || !r || r.text !== S.fare.text || !r.rows.length) return;
+    A.farePick(r.rows[0], r.number);
+  },
+  farePick(row, number = null) {
+    if (!S.fare || !S.fare.open || S.fareLock === 'locked') return;
+    S.now = at();
+    blurFare(); // the keyboard goes down: the price is the answer
+    S.fare = { ...S.fare, to: row, number, text: row.name, trip: null, kmText: '', kmEdited: false, picked: true, at: S.now.getTime() };
+    if (row.label !== 'Eircode') { // design §5: recents never hold an Eircode or a house number, and stay on the phone
+      const same = (r) => r.name === row.name && r.lon === row.lon && r.lat === row.lat;
+      S.placeRecents = [row, ...S.placeRecents.filter((r) => !same(r))].slice(0, RECENTS_MAX)
+        .map(({ kind, name, label, area, lon, lat, spanM, ends }) => ({ kind, name, label, area, lon, lat, spanM, ends: ends || null }));
+      store.setSetting('placeRecents', S.placeRecents);
+    }
+    askTrip();
+    render();
+    focusTest('fare-to-name');
+  },
+  fareKm(text) { // his own km for the place he picked: it replaces Kerb's
+    if (!S.fare || !S.fare.to) return;
+    if (S.fareLock === 'locked') { const el = document.querySelector('[data-test=fare-km]'); if (el) el.value = S.fare.kmText; return; }
+    S.now = at();
+    S.fare = { ...S.fare, kmText: text, kmEdited: text.trim() !== '', at: S.now.getTime() };
+    fareRefresh();
+  },
+  fareOrigin(origin) {
+    if (!S.fare || !S.fare.open || S.fareLock === 'locked') return;
+    S.fare = { ...S.fare, origin, trip: null, kmEdited: false };
+    if (S.fare.to) askTrip(); else askPlaces();
+    render();
+    focusTest('fare-origin-switch');
+  },
+  fareChange() { // back to the box, emptied, with the keyboard up
+    if (!S.fare || !S.fare.open) return;
+    S.fare = { ...S.fare, text: '', to: null, trip: null, number: null, kmText: '', kmEdited: false, found: null, searched: false, picked: false };
+    render();
+    focusTest('fare-to');
+  },
+  clearRecents() { S.placeRecents = []; store.setSetting('placeRecents', []); render(); },
   fareSet(patch) {
     if (!S.fare || !S.fare.open) return;
     S.now = at();
@@ -1049,6 +1158,10 @@ async function boot() {
   S.planOpens = Array.isArray(saved.planOpens) ? saved.planOpens.filter((o) => o && typeof o.t === 'string') : [];
   S.arrivalLog = Array.isArray(saved.arrivalLog) ? saved.arrivalLog.filter(validArrival) : []; // before refreshLog (ADR 0022)
   S.receipts = Array.isArray(saved.fareReceipts) ? saved.fareReceipts.filter(validReceipt) : []; // ADR 0031
+  S.placeRecents = Array.isArray(saved.placeRecents) ? saved.placeRecents.filter((r) => r && typeof r.name === 'string'
+    && Number.isFinite(r.lon) && Number.isFinite(r.lat)).slice(0, RECENTS_MAX) : []; // ADR 0033
+  const np = saved.placesNoPick;
+  S.noPick = np && Number.isInteger(np.n) && np.n >= 0 ? { n: np.n, since: typeof np.since === 'string' ? np.since : null } : { n: 0, since: null };
   // Phone check: remember that Kerb has started with no signal (the offline test a driver does in aeroplane mode)
   S.offlineBootAt = navigator.onLine ? saved.offlineBootAt || null : clockNow().toISOString();
   if (!navigator.onLine) store.setSetting('offlineBootAt', S.offlineBootAt);
@@ -1140,7 +1253,6 @@ window.__kerb = {
 
 // A rotation or resize changes the map's width: repaint it at the new size without waiting for a fix (review fix)
 addEventListener('resize', () => { if (S.view === 'detail') drawDetailMap(document.getElementById('app'), S).catch(() => {}); });
-matchMedia(SHORT).addEventListener('change', () => render()); // ADR 0032: the Fare bar moves when the screen crosses 700 px
 
 boot().catch((e) => {
   document.getElementById('app').textContent = `Kerb couldn't start: ${e.message}. Reload when you have signal.`;

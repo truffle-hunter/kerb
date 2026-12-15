@@ -1,7 +1,7 @@
 // Stats (spec §8b): the driver's own history on this phone. Past only; never a prediction (ADR 0002, ADR 0005).
 import { h, iconButton } from './dom.js';
 import { computeStats } from '../engine/stats.js';
-import { dublinTime, hhmm } from '../engine/time.js';
+import { dublinTime, dublinParts, hhmm } from '../engine/time.js';
 import { onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { wavesSplit } from '../engine/tonight.js';
 import { soloFor, soloCopy, effectFor, arrivalCopy } from '../engine/judge.js';
@@ -69,8 +69,13 @@ export function stats(S, A, parts) {
 /** ADR 0031: his receipts against Kerb's By-km range, in the past tense. */
 function fares(S) {
   const line = receiptsLine(S.receipts || [], S.data.tariffs, S.data.params, S.data.meta);
-  return line ? h('div', { 'data-test': 'stats-fares' }, h('h3', {}, 'Fares you typed in'), h('p', { 'data-test': 'stats-receipts' }, line)) : null;
+  const np = S.noPick && S.noPick.n ? S.noPick : null; // ADR 0033 (design §5): a count only, never what he typed
+  const miss = np ? `Where to: ${np.n} search${np.n === 1 ? '' : 'es'} ended without a place picked${np.since ? ` since ${dayMonth(np.since)}` : ''}.` : null;
+  if (!line && !miss) return null;
+  return h('div', { 'data-test': 'stats-fares' }, h('h3', {}, line ? 'Fares you typed in' : 'Where to'),
+    line ? h('p', { 'data-test': 'stats-receipts' }, line) : null, miss ? h('p', { 'data-test': 'stats-nopick' }, miss) : null);
 }
+const dayMonth = (iso) => { const p = dublinParts(new Date(iso)); return `${p.day} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][p.month - 1]}`; };
 
 /** ADR 0029: his spells from drop-off to next fare, past tense with a count, and his coverage against the meter. */
 function dropOffs(S) {

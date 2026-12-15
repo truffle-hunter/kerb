@@ -410,17 +410,53 @@ textarea.report { font: inherit; font-size: var(--t0); line-height: var(--lh0); 
 .tngo .tngotwin { font-size: var(--t0); }
 .lrentry .tngolist { margin: var(--s1) 0; }
 
-/* Fare by km (ADR 0031, C12; spec docs/superpowers/specs/2026-12-14-kerb-fare-estimate-design.md §7). The bar is one
-   --h-tonal row under the header, on and off shift. Under 700 px high it follows the pick and Go instead (ADR 0032: at
-   360 x 640 any 44 px target above the pick pushed its name or Go out of view; the plan's header icon cost 21-44 px). */
-.farebar { flex: 1 1 100%; display: flex; align-items: center; min-height: var(--h-tonal); margin: var(--s2) 0 var(--s1); padding: 0 var(--s4);
-  border: 0; border-radius: var(--radius-m); background: var(--control); color: var(--ink); cursor: pointer; text-align: left;
-  font-size: var(--t05); line-height: var(--lh05); font-weight: var(--w-bold); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.farebar.locked { background: var(--surface); font-weight: var(--w-body); }
-.farebar:focus-visible, .btn.chip:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-.rest > .farebar { flex: none; margin: 0 0 var(--s2); }  /* first in the rest's column: it must not stretch */
+/* Where to (ADR 0033, C13; Fable's ruling 1) on Fare by km (ADR 0031): the first row under the icon row on every
+   screen, drawn as a search box (an ink border, the lens, 26 px) with where the trip starts under it at 16 px. */
+.farebar { flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: var(--s3); min-height: var(--h-primary); margin: var(--s2) 0 var(--s1);
+  padding: var(--s1) var(--s3); border: 2px solid var(--ink); border-radius: var(--radius-m); background: var(--bg); color: var(--ink);
+  cursor: pointer; text-align: left; font-variant-numeric: tabular-nums; }
+.farebar .lens, .whereinput .lens { display: inline-flex; flex: none; color: var(--ink-dim); }
+.lens svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2.25; stroke-linecap: round; }
+.wherebody { display: grid; min-width: 0; }
+.whereto { font-size: var(--t1); line-height: var(--lh1); font-weight: var(--w-bold); overflow-wrap: anywhere; }
+.wherefrom { font-size: var(--t0); line-height: 1.25; color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.farebar.locked { border-style: dashed; border-color: var(--line-strong); }
+.farebar.locked .whereto { font-weight: var(--w-body); }
+.farebar:focus-visible, .btn.chip:focus-visible, .placerow:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+/* Under 700 px high (ADR 0030 §3: the pick stays in view) the field is 48 px, the marker and the data date step aside
+   (Offline, "Data out of date" and "Update ready" stay), and "Head to" stays for screen readers only. */
+@media (max-height: 699px) {
+  /* one 44 px line, "From …" beside "Where to?" and cut short: with a three-line advice line, both reminders and the
+     manual switch, the glance at 360 x 640 is 99 px tall and the pick's name needs all of it (test_ledger) */
+  .top { padding-top: 2px; }
+  .farebar { min-height: 44px; padding: 0 var(--s3); margin: 0; }
+  /* "From …" gives way first; a long kept line ("Beaumont Hospital · €14–€20 guess") wraps rather than lose its price */
+  .wherebody { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; flex: 1 1 auto; }
+  .whereto { font-size: var(--t05); line-height: var(--lh05); flex: 0 1 auto; min-width: 0; }
+  .wherefrom { flex: 0 1000 auto; min-width: 0; }
+  .rec { padding-top: var(--s2); }
+  .top .marker, .top .datastate { display: none; }
+  .rec .lead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The sheet: title, the km box with its parked line, the result (the only part that scrolls), Close. */
 .overlay.fare .card { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+/* The search is the whole screen (Fable's ruling 1): the box at the top, its title for screen readers only */
+.overlay.fare[data-test=fare-sheet] .card { height: 100vh; height: 100dvh; max-height: none; border-radius: 0; gap: var(--s3);
+  grid-template-rows: auto minmax(0, 1fr) auto; /* the title is out of flow: the box, the scrolling body, Close */
+  padding-top: calc(var(--s3) + env(safe-area-inset-top)); }
+#fare-sheet-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.whereinput { position: relative; display: block; }
+.whereinput .lens { position: absolute; left: var(--s3); top: 50%; transform: translateY(-50%); pointer-events: none; }
+.overlay.fare .whereinput input { padding-left: calc(24px + 2 * var(--s3)); border-color: var(--ink); min-height: var(--h-primary); }
+.farefrom { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s3); font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
+.placerows { display: grid; gap: var(--s1); }
+.placerow { all: unset; box-sizing: border-box; display: grid; gap: 2px; width: 100%; min-height: var(--h-primary); padding: var(--s2) var(--s3);
+  border-radius: var(--radius-s); background: var(--bg); cursor: pointer; }
+.placerow[disabled] { cursor: default; opacity: 0.7; }
+.whybody .placename, .placerow .placename { margin: 0; font-size: var(--t1); line-height: var(--lh1); font-weight: var(--w-bold); overflow-wrap: anywhere; }
+.whybody .placewhat, .placerow .placewhat { margin: 0; font-size: var(--t05); line-height: var(--lh05); color: var(--ink-dim); }
+.fareacts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s3); }
 .farehead { display: grid; gap: var(--s2); }
 .farekm, .receiptform label { display: grid; gap: var(--s1); font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
 .overlay.fare input { font: inherit; font-size: var(--t1); font-variant-numeric: tabular-nums; min-height: var(--h-tonal); width: 100%; box-sizing: border-box;

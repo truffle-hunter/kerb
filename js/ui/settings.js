@@ -22,6 +22,9 @@ export function settings(S, A, parts) {
       h('label', {}, 'M50 toll account (prices the M50 chip in Fare)', // ADR 0031: TII's 2026 tolls for a car
         h('select', { 'data-test': 'set-m50', onchange: (e) => A.setSetting('m50', e.target.value) },
           opt('tag', 'Tag account', st.m50 || 'tag'), opt('video', 'Video account', st.m50 || 'tag'), opt('none', 'No account', st.m50 || 'tag'))),
+      S.placeRecents && S.placeRecents.length // ADR 0033: his recent places stay on this phone, out of the backup
+        ? h('button', { class: 'btn', type: 'button', 'data-test': 'set-clear-recents', onclick: A.clearRecents },
+          `Forget my ${S.placeRecents.length} recent place${S.placeRecents.length === 1 ? '' : 's'}`) : null,
       h('label', {}, 'Theme',
         h('select', { 'data-test': 'set-theme', onchange: (e) => A.setSetting('theme', e.target.value) },
           opt('auto', 'Automatic (dark after sunset)', st.theme), opt('dark', 'Night', st.theme), opt('light', 'Day / low sun', st.theme))),

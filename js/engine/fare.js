@@ -131,6 +131,22 @@ export function byKm(q) {
   return m;
 }
 
+/** A trip known only as a span of km, lowKm to highKm around km (C13, ADR 0033: off the road map, or somewhere along a
+ * street): priced as byKm at km, but the range and `soon` run from the low end's floor to the high end's heavy guess. */
+export function bySpan(q) {
+  const mid = byKm(q);
+  if (!mid.ok || (q.lowKm === q.km && q.highKm === q.km)) return mid;
+  const lo = price({ ...q, km: q.lowKm }), hi = price({ ...q, km: q.highKm });
+  if (!lo.ok || !hi.ok) return mid;
+  const out = { ...mid, range: { low: lo.range.low, high: hi.range.high }, meter: { lowCents: lo.meter.lowCents, highCents: hi.meter.highCents } };
+  if (mid.soon) {
+    const c = nextChange(q.t, q.tariffs.calendar);
+    const a = price({ ...q, km: q.lowKm, t: c }), b = price({ ...q, km: q.highKm, t: c });
+    out.soon = a.ok && b.ok ? `from ${hhmm(c)}: €${a.range.low}–€${b.range.high}` : null;
+  }
+  return out;
+}
+
 function price({ km, t, tariffs, params, meta, adults = 1, children = 0, booked = false, tolls = {}, m50 = 'tag' }) {
   const pending = newOrder(meta, tariffs);
   if (pending && dublinParts(t).date >= pending.from) return { ok: false, lines: [newOrderLine(pending)] };
