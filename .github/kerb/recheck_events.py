@@ -18,7 +18,8 @@ confirm matches the act's name, and the add rule or none. A later venue is a reg
 an expected file (tests/py/test_events_reproduce.py); `recheck()` itself names no venue.
 
 The parser reads only the venue listing formats seen on 2026-12-05 (tests/py/fixtures/events-2026-12-05):
-- 3Arena: the act's name, then lines "Sat 05 Dec 2026 – 6:30pm".
+- 3Arena: the act's name, then lines "Sat 05 Dec 2026 – 6:30pm", which may end "[Sold Out]" or "[Limited
+  Availability]" (seen 2026-12-22). Any other tag, such as a cancellation, leaves the line unread for a person.
 - Aviva: "5 Dec 2026" (or "5 Feb" with the year in the next text), then the name, then "Sat 17:00" / "Kick Off: 20:10".
 - RDS: the name, then "Wednesday December 2 – Sunday December 6 2026" or "Saturday March 20 2027" (no hours).
 A printed weekday that doesn't match its date (the RDS page's "Sunday January 3 2026") rejects the date, and so do
@@ -60,7 +61,8 @@ W3 = "Mon|Tue|Wed|Thu|Fri|Sat|Sun"
 WF = "Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday"
 DASH = r" ?[–—-] ?"
 ARENA_DT = re.compile(rf"(?P<wd>{W3}) (?P<d>\d{{1,2}}) (?P<m>{M3}) (?P<y>\d{{4}}){DASH}"
-                      rf"(?P<h>\d{{1,2}})(?::(?P<mi>\d\d))? ?(?P<ap>am|pm)", re.I)
+                      rf"(?P<h>\d{{1,2}})(?::(?P<mi>\d\d))? ?(?P<ap>am|pm)"
+                      r"(?: \[(?:Sold Out|Limited Availability)\])?", re.I)  # still on; any other tag stays unread
 DAY_MON_YEAR = re.compile(rf"(?P<d>\d{{1,2}}) (?P<m>{MF}|{M3}) (?P<y>\d{{4}})")
 DAY_MON = re.compile(rf"(?P<d>\d{{1,2}}) (?P<m>{MF}|{M3})")
 YEAR = re.compile(r"\d{4}")

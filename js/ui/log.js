@@ -75,7 +75,8 @@ export function log(S, A, parts) {
       h('div', { class: 'actions' },
         // ADR 0029: drop-offs and meter figures are worth a backup on their own (the CSV is waits only); ADR 0031: receipts too
         h('button', { class: 'btn', 'data-test': 'btn-export-json', onclick: A.exportJSON,
-          disabled: !S.waits.length && !S.receipts.length && !S.events.some((e) => e.type === 'free' || e.type === 'hired' || e.type === 'meter') }, 'Back up log'),
+          disabled: !S.waits.length && !S.receipts.length && !(S.checks && S.checks.length)
+            && !(S.phone && (S.phone.lock.length || S.phone.fixes.n)) && !S.events.some((e) => e.type === 'free' || e.type === 'hired' || e.type === 'meter') }, 'Back up log'),
         h('button', { class: 'btn', 'data-test': 'btn-export-csv', onclick: A.exportCSV, disabled: !S.waits.length }, 'Export spreadsheet (CSV)')),
       // the backup file is also the file for scoring (ADR 0008); restoring adds what this phone doesn't have yet
       h('label', { class: 'btn filebtn' }, 'Restore from backup',

@@ -24,15 +24,24 @@ function locationRow(p) {
   return r('location', L, 'fail', `${over}: too rough, Kerb ignores readings worse than ${USABLE_ACC_M} m`);
 }
 
+// K6 task 5 (Fable's ruling 3): OK only once the worker controls the page and its install finished, every file checked
+// against its published hash (`cached.complete`: the manifest it writes last), and the key files are all still there.
+// A driver who goes offline on a false OK loses road pricing mid-shift; a first visit still downloading says how far.
+function offlineRow(p) {
+  const L = 'Offline copy', have = p.cached ? p.cached.have : 0, want = p.cached ? p.cached.want : '?';
+  if (p.swControl === null) return r('offline-ready', L, 'unsupported', "This browser can't keep an offline copy");
+  if (p.swControl && p.cached && p.cached.complete && have === want) return r('offline-ready', L, 'pass', `${have}/${want} key files saved on the phone`);
+  if (!p.swControl && p.installing) return r('offline-ready', L, 'todo', `Downloading: ${have} of ${want} key files saved. Keep Kerb open with signal`);
+  if (!p.swControl) return r('offline-ready', L, 'fail', 'Not active yet: open Kerb once more with signal');
+  return r('offline-ready', L, 'fail', `${have}/${want} key files saved: open Kerb with signal and wait a minute`);
+}
+
 export function checkRows(p) {
   const d = p.data;
   return [
     p.standalone ? r('installed', 'Installed', 'pass', 'Opened from the home screen')
       : r('installed', 'Installed', 'fail', 'Not installed: add Kerb to the home screen and open it from there'),
-    p.swControl === null ? r('offline-ready', 'Offline copy', 'unsupported', "This browser can't keep an offline copy")
-      : !p.swControl ? r('offline-ready', 'Offline copy', 'fail', 'Not active yet: open Kerb once more with signal')
-        : p.cached && p.cached.have === p.cached.want ? r('offline-ready', 'Offline copy', 'pass', `${p.cached.have}/${p.cached.want} key files saved on the phone`)
-          : r('offline-ready', 'Offline copy', 'fail', `${p.cached ? p.cached.have : 0}/${p.cached ? p.cached.want : '?'} key files saved: open Kerb with signal and wait a minute`),
+    offlineRow(p),
     p.offlineBootAt ? r('offline-start', 'Opens with no signal', 'pass', `Yes, on ${p.offlineBootAt.slice(0, 10)}`)
       : r('offline-start', 'Opens with no signal', 'todo', 'Not tried yet: turn on aeroplane mode, close Kerb fully, open it again, then come back here'),
     p.storage !== 'ok' ? r('storage', 'Saves your log', 'fail', "Can't save on this phone: export your log before closing Kerb")

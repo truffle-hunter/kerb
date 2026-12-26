@@ -5,9 +5,11 @@ no private cache: only the public TFI timetables, the events list and the Dublin
 
 The three files are byte-identical to what tools/app/build_bundle.py writes for the same date, timetables and events
 (tests/py/test_refresh_dynamic.py). Then the service worker's generated block is rewritten and the site is checked.
-With --fares it also reads which taxi fares order the Statute Book has (tools/fare/check_order.py, C12, ADR 0031) and
-writes it to meta.json as "fares"; a day it cannot be read keeps the last reading.
-Run: python3 -I refresh_dynamic.py SITE --date YYYY-MM-DD --gtfs-dir DIR --events CSV --ferry ferry-slots-YYYY.txt [--fares]
+With --fares it also reads which taxi fares order the Statute Book has (tools/fare/check_order.py, C12, ADR 0031), which
+years TII has toll notices for and whether Dublin Port has uploaded a newer slot table (K2), and writes them to meta.json
+as "fares", "tolls" and "slots"; a day one cannot be read keeps its last reading.
+Run: python3 -I refresh_dynamic.py SITE --date YYYY-MM-DD --gtfs-dir DIR --events CSV --ferry ferry-slots-YYYY.txt
+    [--ferry ferry-slots-YYYY.txt …] [--fares]
 """
 import argparse
 import datetime as dt
@@ -24,29 +26,29 @@ import check_bundle  # noqa: E402
 import write_sw  # noqa: E402
 
 
-def refresh(site, date, gtfs_dir, events_csv, ferry_path, observe=None):
+def refresh(site, date, gtfs_dir, events_csv, ferry_paths, observe=None):
     """Rewrite the three dynamic files of `site` for `date` and the site's sw.js; return the new meta. `observe()`,
-    when given, returns today's fares reading or None (then the published one is kept)."""
+    when given, returns today's readings, {"fares": …, "tolls": …, "slots": …}; one that is None keeps the published one."""
     data = os.path.join(site, "data")
     files = {}
     for path in sorted(glob.glob(os.path.join(data, "*.json"))):
         with open(path, "rb") as fh:
             files[os.path.basename(path)] = fh.read()
     old = json.loads(files["meta.json"])
-    trig = bt.build_triggers(None, date, days=28, gtfs_dir=gtfs_dir, ferry_path=ferry_path)
+    trig = bt.build_triggers(None, date, days=28, gtfs_dir=gtfs_dir, ferry_paths=ferry_paths)
     events = bt.build_events(None, events_csv)
     files["triggers.json"] = bt.dumps(trig)
     files["events.json"] = bt.dumps(events)
     meta = dict(old)
     meta.update({
         "bundle_version": bt.bundle_version(files), "built_at": date.isoformat(),
-        "sources": {**old["sources"], "gtfs": bt.gtfs_label(None, gtfs_dir), "ferry_slots": bt.FERRY_SLOTS_LABEL},
+        "sources": {**old["sources"], "gtfs": bt.gtfs_label(None, gtfs_dir), "ferry_slots": bt.ferry_label(ferry_paths)},
         "triggers": {"from": trig["from"], "to": trig["to"]},
         "events": {"updated": events["updated"], "from": events["from"], "to": events["to"]},
     })
-    seen = observe() if observe else None
-    if seen:
-        meta["fares"] = seen
+    for key, seen in (observe() if observe else {}).items():
+        if seen:
+            meta[key] = seen
     files["meta.json"] = bt.dumps(meta)
     for name in ("triggers.json", "events.json", "meta.json"):
         with open(os.path.join(data, name), "wb") as fh:
@@ -61,7 +63,8 @@ def main():
     ap.add_argument("--date", required=True, help="build date (Dublin)")
     ap.add_argument("--gtfs-dir", required=True, help="folder with GTFS_Irish_Rail.zip and GTFS_LUAS.zip")
     ap.add_argument("--events", required=True, help="events CSV (the list of record)")
-    ap.add_argument("--ferry", required=True, help="Dublin Port slot text, named ferry-slots-YYYY.txt")
+    ap.add_argument("--ferry", required=True, action="append", help="a Dublin Port slot table, named ferry-slots-YYYY.txt; "
+                    "once per year carried (K2)")
     ap.add_argument("--fares", action="store_true", help="read the fares order in force from the Statute Book (network)")
     a = ap.parse_args()
     date = dt.date.fromisoformat(a.date)
@@ -71,7 +74,9 @@ def main():
         import check_order  # noqa: E402
         with open(os.path.join(site, "data", "tariffs.json"), encoding="utf-8") as fh:
             newest = max(json.load(fh)["orders"], key=lambda o: o["from"])
-        observe = lambda: check_order.observe(check_order.fetch_url, newest, date)  # noqa: E731
+        observe = lambda: {"fares": check_order.observe(check_order.fetch_url, newest, date),  # noqa: E731
+                           "tolls": check_order.observe_tolls(check_order.fetch_url, date),
+                           "slots": check_order.observe_slots(check_order.fetch_url, bt.ferry_source(a.ferry), date)}
     try:
         meta = refresh(site, date, a.gtfs_dir, a.events, a.ferry, observe)
     except (KeyError, FileNotFoundError, ValueError) as e:
@@ -82,6 +87,10 @@ def main():
         f = meta.get("fares")
         print(f"fares: {f['order']} from {f['from'] or 'a date not read'}, read {f['looked']}" if f
               else "fares: never read (the Statute Book could not be read)")
+        t, s = meta.get("tolls"), meta.get("slots")
+        print(f"tolls: TII notices to {t['years']}, read {t['looked']}" if t else "tolls: never read (TII's page could not be read)")
+        print(("slots: " + (f"{s['newer']['title']} uploaded {s['newer']['date']}" if s["newer"] else "none newer than Kerb's")
+               + f", read {s['looked']}") if s else "slots: never read (Dublin Port's media list could not be read)")
     found = check_bundle.problems(site, date)
     for p in found:
         print("problem:", p)

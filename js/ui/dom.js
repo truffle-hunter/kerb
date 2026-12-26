@@ -60,3 +60,6 @@ export function sunElevation(date, lat, lon) {
   const ha = ((((gmst * 15 + lon - ra) % 360) + 540) % 360) - 180;
   return Math.asin(Math.sin(lat * r) * Math.sin(dec * r) + Math.cos(lat * r) * Math.cos(dec * r) * Math.cos(ha * r)) / r;
 }
+
+/** The keyboards of the meter's two boxes (End shift, and Stats for a past shift): hires on a digits pad; fares on one with a point, as the meter shows cents. */
+export const METER_PAD = { hires: { inputmode: 'numeric', pattern: '[0-9]*' }, fares: { inputmode: 'decimal' } };

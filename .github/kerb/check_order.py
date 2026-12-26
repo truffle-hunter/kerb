@@ -12,10 +12,19 @@ failures (final review R3, R4): this year's list not yet up (404) reads as empty
 cannot read is reported with "from": None, so the gate goes red the day it is listed. The phone does not act on a
 reading without a date (fare.js newOrder): it keeps pricing on the order it carries.
 
+K2 (docs/roadmap-k.md, the New Year): observe_tolls() reads which years TII's statutory notices page has a charge
+notice for, for each toll Kerb carries, and observe_slots() whether Dublin Port's public media list has a ferry slot
+table uploaded after the one Kerb carries (data/signals/evidence/tii-statutory-notices-2026-12-15.txt and
+dublinport-media-slots-2026-12-15.txt: no robots exclusions on either; one request a day each). The refresh writes them
+to meta.json as "tolls" and "slots"; a day one cannot be read keeps the last reading. Kerb never carries a year's
+prices or slot times into the next (ADR 0019, 0032): the readings only decide whether a gap is anyone's to fix.
+
 Gate, run as the refresh's last step, after publishing (tools/pages/refresh.yml):
   python -I check_order.py --gate SITE --date YYYY-MM-DD
 It prints one ::error:: line per problem and exits 1: a fares order Kerb does not carry, the order it carries read
-with another start date, a toll with no price for today, or no reading for STALE_DAYS days.
+with another start date, or no reading for STALE_DAYS days; a slot table uploaded after the one Kerb carries; and,
+for a toll with no price or ferries with no slot times within AHEAD_DAYS, a source that has published the missing
+year or cannot be read. A source that has not published yet is no problem: it prints a ::notice:: line instead.
 """
 import argparse
 import datetime as dt
@@ -30,6 +39,13 @@ import urllib.request
 LIST = "https://www.irishstatutebook.ie/eli/{year}/si/"
 PRINT = "https://www.irishstatutebook.ie/eli/{year}/si/{n}/made/en/print"
 STALE_DAYS = 7
+AHEAD_DAYS = 14
+GRACE_DAYS = 7  # a gap past this with no notice found is red: the source may use a title the reader misses (K2 review 1)
+TOLLS = "https://www.tii.ie/en/roads-tolling/tolling-information/statutory-notices/"
+NOTICE = {"m50": re.compile(r"M50 Applicable (?:and|&) Default Toll Charge Notice (\d{4})"),  # one per toll id in tariffs.json
+          "port-tunnel": re.compile(r"Dublin Tunnel Maximum Toll Charge Notice (\d{4})")}
+SLOTS = "https://www.dublinport.ie/wp-json/wp/v2/media?search=ferry%20slot%20times&per_page=20&_fields=date,title,source_url"
+SLOT_TITLE = re.compile(r"Ferry\W+Slot\W+Times", re.I)
 # Each list entry links its own page; 2024's list puts a row on one line, the lists from 2025 on spread it over many.
 LINK = re.compile(r'<a href="/(\d{4})/en/si/(\d+)\.html">\s*([^<]*?)\s*</a>')
 FARES = re.compile(r"Taxi Regulation \(Maximum Fares\)[^<]*Order")
@@ -72,7 +88,91 @@ def observe(fetch, bundled_order, today):
         return None
 
 
-def gate(meta, tariffs, today):
+def observe_tolls(fetch, today):
+    """{"years": {toll id: the newest year TII's statutory notices page has a charge notice for}, "looked": today}, or
+    None when the page cannot be fetched or names no notice for a toll in NOTICE (a new page shape)."""
+    try:
+        text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fetch(TOLLS))))
+        return {"years": {tid: max(int(y) for y in rx.findall(text)) for tid, rx in NOTICE.items()},  # none raises
+                "looked": today.isoformat()}
+    except Exception:  # noqa: BLE001  a reading Kerb cannot trust is no reading (the gate says so when it matters)
+        return None
+
+
+def observe_slots(fetch, carried, today):
+    """{"newer": the newest slot table uploaded after `carried` (the address of the one Kerb carries) as {"title",
+    "date", "url"}, or None; "looked": today}, or None when the list cannot be fetched or read, or does not hold
+    `carried`, so nothing can be said to be newer."""
+    try:
+        ups = [{"title": html.unescape(u["title"]["rendered"]), "date": u["date"][:10], "url": u["source_url"]}
+               for u in json.loads(fetch(SLOTS)) if SLOT_TITLE.search(html.unescape(u["title"]["rendered"]))]
+        mine = next(u for u in ups if u["url"] == carried)  # none raises
+        newer = [u for u in ups if u["date"] > mine["date"]]
+        return {"newer": max(newer, key=lambda u: u["date"]) if newer else None, "looked": today.isoformat()}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _seen(reading, today):
+    """None when `reading` is fresh enough to act on, else how it reads in a problem."""
+    if not reading:
+        return "never read"
+    return None if (today - dt.date.fromisoformat(reading["looked"])).days <= STALE_DAYS else f"last read {reading['looked']}"
+
+
+def ahead(meta, tariffs, today, ferries_to=None):
+    """(problems, notes) for the tolls and ferries over the next AHEAD_DAYS days (K2). `ferries_to` is the last day
+    the bundle's slot times cover (triggers.json); None skips the ferries."""
+    problems, notes = [], []
+    horizon = [today + dt.timedelta(days=i) for i in range(AHEAD_DAYS + 1)]
+    r = meta.get("tolls")
+    for tid in dict.fromkeys(t["id"] for t in tariffs["tolls"]):
+        rows = [t for t in tariffs["tolls"] if t["id"] == tid]
+        gap = next((d for d in horizon if not any(t["from"] <= d.isoformat() <= t["to"] for t in rows)), None)
+        if gap is None:
+            continue
+        if gap == today:  # a gap already open is dated from its first day, so its age counts (K2 review 1)
+            ended = [dt.date.fromisoformat(t["to"]) for t in rows if t["to"] < today.isoformat()]
+            gap = max(ended) + dt.timedelta(days=1) if ended else today
+        name, seen = rows[0]["name"], _seen(r, today)
+        if seen:
+            problems.append(f"no toll price for {gap} for {name}, and TII's notices were {seen}: check "
+                            "tools/fare/check_order.py against its statutory notices page")
+        elif tid not in r["years"]:
+            problems.append(f"no toll price for {gap} for {name}, and check_order.py finds no notice for it on TII's page: "
+                            "add its title to NOTICE")
+        elif r["years"][tid] >= gap.year:
+            problems.append(f"no toll price for {gap} for {name}, and TII has published its {gap.year} notice: add it to "
+                            "tools/fare/build_tariffs.py")
+        elif (today - gap).days > GRACE_DAYS:
+            problems.append(f"no toll price since {gap} for {name}, and TII's page still names no {gap.year} notice "
+                            f"check_order.py can read, {(today - gap).days} days on: look at its statutory notices page by "
+                            "hand; if the notice is there under another title, fix NOTICE")
+        else:
+            notes.append(f"TII has not published its {gap.year} {name} notice (read {r['looked']}): from {gap} the Fare "
+                         f"sheet's {name} chip says so, with no price")
+    s = meta.get("slots")
+    if s and not _seen(s, today) and s["newer"]:
+        n = s["newer"]
+        problems.append(f"Dublin Port uploaded {n['title']} on {n['date']}, after the slot table Kerb carries: add it as "
+                        "data/cache/ferry/ferry-slots-YYYY.txt with its entry in FERRY_TABLES (tools/app/bundle_triggers.py, "
+                        "ADR 0019) and deploy; if it is a table Kerb carries uploaded again, update that entry's address")
+    elif ferries_to and dt.date.fromisoformat(ferries_to) < horizon[-1]:
+        seen, late = _seen(s, today), (today - dt.date.fromisoformat(ferries_to)).days - 1
+        if seen:
+            problems.append(f"ferry arrivals end {ferries_to}, and Dublin Port's uploads were {seen}: check "
+                            "tools/fare/check_order.py against its media list")
+        elif late > GRACE_DAYS:
+            problems.append(f"ferry arrivals ended {ferries_to}, and Dublin Port's media list still shows no slot table after "
+                            f"Kerb's, {late} days on: look at its site by hand; if the table is there under another title, "
+                            "fix SLOT_TITLE")
+        else:
+            notes.append(f"Dublin Port has not uploaded a slot table after the one Kerb carries (read {s['looked']}): "
+                         f"ferry arrivals end {ferries_to}, and Tonight says why")
+    return problems, notes
+
+
+def gate(meta, tariffs, today, ferries_to=None):
     """What needs a full deploy, one plain line each (empty when nothing does)."""
     out = []
     f = meta.get("fares")
@@ -93,14 +193,7 @@ def gate(meta, tariffs, today):
         if age > STALE_DAYS:
             out.append(f"the fares order was last read {f['looked']}, {age} days ago: check tools/fare/check_order.py "
                        "against the Statute Book's pages")
-    day = today.isoformat()
-    for tid in dict.fromkeys(t["id"] for t in tariffs["tolls"]):
-        rows = [t for t in tariffs["tolls"] if t["id"] == tid]
-        if not any(t["from"] <= day <= t["to"] for t in rows):
-            name = rows[0]["name"]
-            out.append(f"no toll price for {day} for {name}: the Fare sheet's {name} chip says its toll is not loaded. "
-                       "Add the TII notice to tools/fare/build_tariffs.py")
-    return out
+    return out + ahead(meta, tariffs, today, ferries_to)[0]
 
 
 def main():
@@ -112,12 +205,17 @@ def main():
         meta = json.load(fh)
     with open(os.path.join(a.gate, "data", "tariffs.json"), encoding="utf-8") as fh:
         tariffs = json.load(fh)
-    found = gate(meta, tariffs, dt.date.fromisoformat(a.date))
+    with open(os.path.join(a.gate, "data", "triggers.json"), encoding="utf-8") as fh:
+        ferries_to = json.load(fh)["ferries_to"]
+    today = dt.date.fromisoformat(a.date)
+    for n in ahead(meta, tariffs, today, ferries_to)[1]:
+        print(f"::notice::Nothing to deploy yet: {n}")
+    found = gate(meta, tariffs, today, ferries_to)
     for p in found:
         print(f"::error::Needs a full deploy (docs/decisions/0032-fare-meter-c12.md): {p}")
     if found:
         sys.exit(1)
-    print(f"Fares order {meta['fares']['order']} read {meta['fares']['looked']}; tolls priced for today.")
+    print(f"Fares order {meta['fares']['order']} read {meta['fares']['looked']}; nothing needs a full deploy.")
 
 
 if __name__ == "__main__":

@@ -6,19 +6,37 @@ import { fixSummary } from '../engine/phonecheck.js';
 import * as store from '../platform/store.js';
 import { wakeSupported } from '../platform/wake.js';
 
+// K6 task 5: a price offline needs the tariffs, the places and Greater Dublin's roads too
 const KEY_FILES = ['./', 'app.css', 'js/main.js', ...['stands', 'chains', 'rules', 'graph', 'streets', 'mapctx', 'triggers',
-  'events', 'catchments', 'params', 'meta'].map((f) => `data/${f}.json`)];
+  'events', 'catchments', 'params', 'meta', 'tariffs', 'places', 'roads'].map((f) => `data/${f}.json`)];
 const STATE_WORD = { pass: 'OK', warn: 'Check', fail: 'Fix', todo: 'To do', info: 'Info', unsupported: 'Not supported' };
 
 const quiet = (p) => p.catch(() => null);
 
+// K6 task 5 (Fable's ruling 3): `complete` when the worker's install finished, every file checked against its published
+// hash (sw.js writes its manifest last); during an update the complete copy is the one that counts
 async function cached() {
   if (typeof caches === 'undefined') return null;
-  const key = (await caches.keys()).find((k) => k.startsWith('kerb-') && k !== 'kerb-photos'); // photos: their own cache, kept across updates
-  if (!key) return { have: 0, want: KEY_FILES.length };
-  const c = await caches.open(key);
-  const hits = await Promise.all(KEY_FILES.map((f) => c.match(new URL(f, document.baseURI).href, { ignoreSearch: true })));
-  return { have: hits.filter(Boolean).length, want: KEY_FILES.length };
+  const at = (f) => new URL(f, document.baseURI).href;
+  let c = null, complete = false;
+  for (const key of (await caches.keys()).filter((k) => k.startsWith('kerb-') && k !== 'kerb-photos' && k !== 'kerb-staging')) { // photos: their own cache, kept across updates; staging: the install's source
+    const o = await caches.open(key);
+    if (await o.match(at('kerb-manifest'))) { c = o; complete = true; break; }
+    c = c || o;
+  }
+  if (!c) return { have: 0, want: KEY_FILES.length, complete: false };
+  const hits = await Promise.all(KEY_FILES.map((f) => c.match(at(f), { ignoreSearch: true })));
+  return { have: hits.filter(Boolean).length, want: KEY_FILES.length, complete };
+}
+
+// A first visit still getting its offline copy: the page fetching what the worker will keep (it registers after the
+// page's own downloads), or the worker installing, or activating (K6 review, Fable: the copy is complete, not yet in
+// charge; an active worker with no controller is a hard reload, not an install)
+async function installing(S) {
+  if (navigator.serviceWorker.controller) return false;
+  if (!S.swAsked) return true;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return !!(reg && (reg.installing || reg.waiting || (reg.active && reg.active.state === 'activating')));
 }
 
 async function storageWorks(nowIso) {
@@ -36,6 +54,7 @@ export async function gatherProbe(S, nowIso) {
     now: nowIso, ua: navigator.userAgent,
     standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
     swControl: 'serviceWorker' in navigator ? !!navigator.serviceWorker.controller : null,
+    installing: 'serviceWorker' in navigator ? await quiet(installing(S)) : null,
     cached: await quiet(cached()),
     offlineBootAt: S.offlineBootAt,
     storage: await quiet(storageWorks(nowIso)) || 'fail',

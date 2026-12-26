@@ -86,18 +86,29 @@ function tunnelPrices(t, spanS, table, dir) {
  * and the Port Tunnel each way as a range when the trip could enter it in or out of its peak. A year whose tolls are
  * not in the bundle gives no price and says so. */
 const M50_KIND = { tag: 'tag', video: 'video', none: 'no account' };
-export function tollChips(t, spanS, tariffs, m50 = 'tag') {
-  const missing = `${dublinParts(t).date.slice(0, 4)} toll not loaded`;
+export function tollChips(t, spanS, tariffs, m50 = 'tag', meta = null) {
   const m = tableFor(t, tariffs, 'm50'), pt = tableFor(t, tariffs, 'port-tunnel');
   const label = `M50 (${M50_KIND[m50]})`; // plan decision 6: the chip names the account it prices (final review R5)
   const chips = [m ? { id: 'm50', label, low: m.cents[m50], high: m.cents[m50] }
-    : { id: 'm50', label, low: null, high: null, note: missing }];
+    : { id: 'm50', label, low: null, high: null, note: missingToll(t, 'm50', meta) }];
   for (const [id, label, dir] of TUNNEL) {
-    if (!pt) { chips.push({ id, label, low: null, high: null, note: missing }); continue; }
+    if (!pt) { chips.push({ id, label, low: null, high: null, note: missingToll(t, 'port-tunnel', meta) }); continue; }
     const seen = tunnelPrices(t, spanS, pt, pt[dir]);
     chips.push({ id, label, low: Math.min(...seen), high: Math.max(...seen) });
   }
   return chips;
+}
+
+/** Why a toll has no price at t (K2): the daily refresh reads which years TII has published a charge notice for
+ * (meta.tolls, tools/fare/check_order.py). A year TII had not published, on a reading at most a week older than t and
+ * in the year's first week (after that the gate is red: the notice may be under a title the reader misses), is "not
+ * published yet"; otherwise Kerb is behind, or cannot tell: "not loaded". Never a price carried from another year. */
+const WEEK = 7 * 86400000;
+function missingToll(t, id, meta) {
+  const date = dublinParts(t).date, year = +date.slice(0, 4), r = meta && meta.tolls;
+  const fresh = r && r.years && r.years[id] != null && Date.parse(date) - Date.parse(r.looked) <= WEEK
+    && Date.parse(date) - Date.parse(`${year}-01-01`) <= WEEK;
+  return `${year} toll ${fresh && r.years[id] < year ? 'not published yet' : 'not loaded'}`;
 }
 
 /** Cents to whole euros, the low end down and the high end up, at least 2 apart (design §3). */
@@ -153,7 +164,7 @@ function price({ km, t, tariffs, params, meta, adults = 1, children = 0, booked 
   if (!orderAt(t, tariffs)) return { ok: false, lines: ['No fares order loaded for that date.'] };
   const r = meterRange(km, t, tariffs, params);
   const add = extras({ adults, children, booked }, r.order);
-  const chips = tollChips(t, r.spanS, tariffs, m50).map((c) => ({ ...c, on: !!tolls[c.id] }));
+  const chips = tollChips(t, r.spanS, tariffs, m50, meta).map((c) => ({ ...c, on: !!tolls[c.id] }));
   const undated = undatedLine(meta, tariffs);
   const notes = pending ? [newOrderLine(pending)] : undated ? [undated] : [];
   if (!covers(new Date(t.getTime() + r.spanS * 1000), tariffs.calendar)) notes.push('holiday dates not loaded'); // weekly rule only
@@ -166,6 +177,7 @@ function price({ km, t, tariffs, params, meta, adults = 1, children = 0, booked 
     tolls: chips,
     notes,
     rate: rateLine(r.rates),
+    order: r.order.id, // K4: a "Meter?" reading records the order it was priced on
     label: LABEL_GUESS,
     decides: DECIDES,
     source: `Maximum fares: ${r.order.id} · fares checked ${dayMonYear(checkedOn(meta, tariffs))}`,
@@ -182,17 +194,19 @@ function checkedOn(meta, tariffs) {
 
 /** The lock's memory (design §7): when Kerb last saw the car moving, stopped, or any sign it could judge by, and the
  * fix it measures movement from. */
-export const LOCK0 = { movedAt: null, stoppedAt: null, signAt: null, last: null };
+export const LOCK0 = { movedAt: null, stoppedAt: null, signAt: null, last: null, fastT: null };
 
 /** Fare's lock after one fix (or a tick with none). 'locked': seen moving and not seen stopped since; 'open': seen
  * stopped since the last move (ADR 0029's stillness, computed by the caller as `still`); 'unsure': neither. */
 export function fareLock(state, fix, still, now, P, maxAcc) {
-  let { movedAt, stoppedAt, signAt, last } = state;
+  let { movedAt, stoppedAt, signAt, last, fastT = null } = state;
   let movedNow = false;
   if (fix && fix.accuracy != null) {
     const moving = (fix.speed != null && fix.speed > P.move_mps)
       || (!!last && distM([last.lon, last.lat], [fix.lon, fix.lat]) > last.accuracy + fix.accuracy);
     if (moving) { movedAt = now; movedNow = true; }
+    // ADR 0034: a fix at speed voids ADR 0029's stillness anchor up to it, so a stop is proved from fixes after it
+    if (fix.speed != null && fix.speed > P.move_mps) fastT = fix.t != null ? +fix.t : now;
     if (moving || fix.accuracy <= maxAcc) signAt = now;
     // measured from the last place it moved to, or a sharper fix of where it sits, so a slow crawl adds up
     if (!last || moving || fix.accuracy < last.accuracy) last = { lon: fix.lon, lat: fix.lat, accuracy: fix.accuracy };
@@ -202,7 +216,7 @@ export function fareLock(state, fix, still, now, P, maxAcc) {
   if (still && !movedNow) stoppedAt = now;
   const movingSinceStop = movedAt != null && (stoppedAt == null || movedAt > stoppedAt);
   const lock = movingSinceStop ? (now - signAt <= P.unknown_min * 60000 ? 'locked' : 'unsure') : stoppedAt != null ? 'open' : 'unsure';
-  return { state: { movedAt, stoppedAt, signAt, last }, lock };
+  return { state: { movedAt, stoppedAt, signAt, last, fastT }, lock };
 }
 
 /** A receipt he typed in (design §8), scored against the range By km gives for its km and start, in whole euros and
@@ -230,5 +244,6 @@ export function receiptsLine(receipts, tariffs, params, meta) {
 }
 
 /** Whether to ask the phone for precise fixes (design §7.1): while a rank wait is open or a rank is within 500 m (as
- * before), while the Fare sheet is open, and until highUntil (30 s after a tap on the locked bar). */
-export const wantHigh = ({ waiting, nearRank, fareOpen, highUntil }, now) => waiting || nearRank || fareOpen || now < highUntil;
+ * before), while the Fare sheet is open, until highUntil (30 s after a tap on the locked bar), and near the place of the
+ * priced trip he is on (ADR 0039). */
+export const wantHigh = ({ waiting, nearRank, fareOpen, highUntil, nearPriced = false }, now) => waiting || nearRank || fareOpen || nearPriced || now < highUntil;

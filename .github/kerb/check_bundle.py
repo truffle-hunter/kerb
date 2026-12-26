@@ -74,6 +74,18 @@ def problems(stage, today):
     missing = ["fare"] if not isinstance(fare, dict) else [k for k in FARE_KEYS if k not in fare]
     if missing:  # ADR 0031: By km needs its traffic guess, the km cap, the rate-change and keep windows and the lock
         found.append(f"params.json: fare block lacks {', '.join(missing)}")
+    graph, core = files["graph.json"], files["roads.json"][1].get("core") or {}
+    if graph[1].get("v") == 2:  # packed (ADR 0041); an odd kind is an edge and its way back
+        n, m = len(graph[1]["lon"]), len(graph[1]["kind"]) + sum(k & 1 for k in graph[1]["kind"])
+        with open(os.path.join(stage, "js", "engine", "route.js"), encoding="utf-8") as fh:
+            if "unpackGraph" not in fh.read():
+                found.append("graph.json: packed, and js/engine/route.js here can't unpack it (build with --plain-graph)")
+    else:
+        n, m = len(graph[1]["nodes"]) // 2, len(graph[1]["edges"]) // 4
+    if core.get("hash") != hashlib.sha256(graph[0]).hexdigest()[:16]:  # K6, ADR 0036: the phone joins it to this graph only
+        found.append(f"roads.json: built for another graph.json (hash {core.get('hash')})")
+    elif (core.get("n"), core.get("m")) != (n, m):
+        found.append(f"roads.json: built for a graph of {core.get('n')} nodes and {core.get('m')} edges")
     if len(files["stands.json"][1].get("stands", [])) < 100:
         found.append("stands.json: fewer than 100 stands")
     with open(os.path.join(stage, "sw.js"), encoding="utf-8") as fh:

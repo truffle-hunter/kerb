@@ -60,7 +60,7 @@ b, strong { font-weight: var(--w-bold); }
 .iconbtn svg { width: 24px; height: 24px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Glance: recommendation : the rest in a φ : 1 split. Depth is tone only: no panels, rules or cards. */
-.glance { display: grid; grid-template-rows: 1.618fr 1fr; min-height: 0; container: glance / size; }
+.glance { display: grid; grid-template-rows: 1.618fr 1fr; grid-template-columns: minmax(0, 1fr); min-height: 0; container: glance / size; }
 /* C11 final review M1: on a glance too short for "Head to" and a two-line name above the fade, the name comes first;
    the lead stays for screen readers */
 @container glance (max-height: 150px) {
@@ -173,12 +173,24 @@ b, strong { font-weight: var(--w-bold); }
 .ledger .advice { grid-column: 1 / -1; margin: 0; font-size: var(--t0); line-height: var(--lh0); color: var(--ink); overflow-wrap: break-word; }
 .ledger .channels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); }
 .ledger .channels .btn { min-width: 0; }
+/* K4: "Meter?" in the ledger's row: the question; the box and Save on one row, 1 : φ with the box the wider; then "We
+   went somewhere else" and Skip, its way out. Every control at least 44 px. */
+.ledger.farecheck > .q { grid-column: 1 / -1; font-size: var(--t0); line-height: var(--lh0); color: var(--ink); }
+.ledger.farecheck > .meter { grid-column: 1 / -1; display: grid; grid-template-columns: 1.618fr 1fr; gap: var(--s2); }
+.ledger.farecheck > .meter .btn { min-width: 0; }
+.ledger.farecheck > .changed { grid-column: 1; display: flex; align-items: center; gap: var(--s2); min-height: 44px;
+  font-size: var(--t05); line-height: var(--lh05); color: var(--ink-dim); }
+.ledger.farecheck > .changed input { width: 24px; height: 24px; margin: 0; flex: none; accent-color: var(--go); }
+.ledger.farecheck > .btn.quiet { grid-column: 2; }
 /* End shift's meter boxes (ADR 0029): hires and fares side by side, whole numbers */
 .bar.shiftbar > .meter { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 /* C10 final review I1: with the meter, End shift and Keep going share a row (confirm and its way back), so the bar fits
    360 x 640 with Tonight's two items still to come */
 .bar.shiftbar.ending > .btn { grid-column: 1; }
 .bar.shiftbar.ending > .quietrow { grid-column: 2; margin: 0; }
+/* the meter for a shift that ended by itself, in Stats: End shift's two boxes, then Save */
+.latemeter { display: grid; gap: var(--s2); }
+.latemeter > .meter { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s3); }
 .meter label { display: grid; gap: var(--s1); font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
 .meter input { font: inherit; font-size: var(--t05); font-variant-numeric: tabular-nums; min-height: 44px; width: 100%; box-sizing: border-box;
   padding: 0 var(--s3); color: var(--ink); background: var(--bg); border: 2px solid var(--line-strong); border-radius: var(--radius-s); }
@@ -195,7 +207,9 @@ b, strong { font-weight: var(--w-bold); }
 .sheet > * { flex-shrink: 0; }  /* rows keep their own height; the screen scrolls instead of squeezing them */
 .sheet h2 { font-size: var(--t1); line-height: var(--lh1); font-weight: var(--w-bold); letter-spacing: -0.01em; margin: 0; }
 .sheet h3 { font-size: var(--t05); line-height: var(--lh05); font-weight: var(--w-bold); margin: var(--s4) 0 0; }
+.sheet h4 { font-size: var(--t0); line-height: var(--lh0); font-weight: var(--w-bold); margin: var(--s3) 0 0; }
 .sheet p, .sheet li { max-width: 68ch; margin: 0; }
+.yourhours > .verdict, .yourhours > .note { margin-top: var(--s3); }
 .sheet ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--s2); }
 .sheet .go { align-self: stretch; }
 .sheet .law { border-left: 3px solid var(--line-strong); padding-left: var(--s3); }  /* amber edges mean caution or to-do */
@@ -337,6 +351,11 @@ textarea.report { font: inherit; font-size: var(--t0); line-height: var(--lh0); 
   margin: var(--s3) 0 0; font-size: var(--t1); line-height: var(--lh1); color: var(--ink); border-radius: var(--radius-s); }
 .tonightopen:focus-visible, .nextopen:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .nextopen .whycue { font-size: var(--t05); }
+/* ADR 0038: a weather warning, two lines at most, the rest behind it in the sheet */
+.warningopen { font-size: var(--t1); line-height: var(--lh1); }
+.warningtext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tnwarning { display: grid; gap: var(--s1); }
+.tnwarning h3, .tnwarning p { margin: 0; overflow-wrap: anywhere; }
 .bar.shiftbar > .tonightopen { grid-column: 1 / -1; }
 .bar.shiftbar > .q.tocome { grid-column: 1 / -1; font-size: var(--t0); line-height: var(--lh0); color: var(--ink-dim); }
 .tcitem { display: inline-block; max-width: 100%; }
@@ -366,7 +385,14 @@ textarea.report { font: inherit; font-size: var(--t0); line-height: var(--lh0); 
 .tnfact dd { margin: 0; }
 .tnweek { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: var(--s3); border-left: 3px solid transparent; }
 .tnweek.out { border-left-color: var(--accent); }
+.tnweeks { gap: var(--s4); }
 .tnday { font-weight: var(--w-bold); }
+.tnhalf { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); column-gap: var(--s3); align-items: baseline; }
+.tnhalf > .tnwhat { grid-column: 2; }
+.tnhalf { font-size: var(--t0); line-height: var(--lh0); }
+.tnlabel, .tnhalf > .tnwhat { color: var(--ink-dim); }
+.tnhalf b { color: var(--ink); }
+.tnweek > .note { margin-top: var(--s1); }
 .tnwhat { overflow-wrap: anywhere; }
 /* The sheet is also .overlay.why, so it opens with the Why sheet's motion (no new flag). */
 /* ADR 0016: a row's detail arrives as a fresh card in the same place (a-drill); going back to the list doesn't move. */

@@ -11,8 +11,9 @@ const ABBR = {
 const DROP = new Set(['the', 'of', 'and', 'co', 'county', 'ireland']);
 const NUMBER = /^\d{1,4}[a-z]?$/;
 const DISTRICT = /^d\d{1,2}w?$/; // "Dublin 4", "D04" and "d4", as words() reads them
-// a station's kind as people type it: "connolly train station" (C13 final review)
-const KIND_SAID = { Station: ['train', 'rail', 'railway'] };
+// a station's kind as people type it: "connolly train station" (C13 final review); an area's: "howth village", "naas
+// town centre" (K7 round 1, Fable's ruling)
+const KIND_SAID = { Station: ['train', 'rail', 'railway'], Area: ['town', 'village', 'centre', 'city', 'suburb'] };
 const EIRCODE = /^([ac-fhknprtv-y]\d{2}|d6w) ?([0-9ac-fhknprtv-y]{4})$/;
 export const KIND = { hub: 0, area: 1, station: 2, place: 3, street: 4 };
 const SAME_STREET_M = 1000;

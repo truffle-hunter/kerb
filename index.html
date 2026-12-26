@@ -14,6 +14,10 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Kerb">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- K6 task 5 (ADR 0036): the road map starts down the wire with the page, not after the app's modules: the first
+       price waits for it. main.js hands the bytes to the route worker; if this fails, the worker fetches it itself.
+       Above the stylesheet, which would hold a script below it back until it loads. -->
+  <script>self.kerbGraph = fetch('data/graph.json').then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('graph.json: HTTP ' + r.status)))); self.kerbGraph.catch(() => {});</script>
   <link rel="stylesheet" href="app.css">
   <script type="module" src="js/main.js"></script>
 </head>

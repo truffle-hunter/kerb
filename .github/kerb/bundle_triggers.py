@@ -12,6 +12,7 @@ events.json    {updated, from, to, items: [{id, venue, venue_point, label, start
 """
 import csv
 import datetime as dt
+import glob
 import hashlib
 import io
 import json
@@ -32,7 +33,11 @@ FERRY_PLACE = {"Irish Ferries": [-6.19610, 53.34500], "Stena Line": [-6.19885, 5
 FERRY_FROM = {"BIRKENHEAD": "Birkenhead", "HOLYHEAD": "Holyhead", "CHERBOURG": "Cherbourg"}
 
 
-FERRY_SLOTS_LABEL = "Dublin Port No. 13 | 2026"
+# Dublin Port's slot table for each year Kerb carries (data/cache/ferry/ferry-slots-YYYY.txt): its label in meta.json, and
+# where it was uploaded. The refresh asks Dublin Port's media list for any table uploaded after the newest (K2,
+# tools/fare/check_order.py); the next year's table is added alongside, with its entry here (ADR 0019).
+FERRY_TABLES = {2026: ("Dublin Port No. 13 | 2026",
+                       "https://www.dublinport.ie/wp-content/uploads/2025/12/13-2025-Ferry-Slot-Times.pdf")}
 
 
 def dumps(obj):
@@ -56,6 +61,21 @@ def gtfs_label(root, gtfs_dir=None):
         info = next(csv.DictReader(io.TextIOWrapper(fh, encoding="utf-8-sig")))
     d = info["feed_start_date"]
     return f"feed of {d[:4]}-{d[4:6]}-{d[6:]}"
+
+
+def ferry_tables(root):
+    """Every slot table in the source caches, one per year."""
+    return sorted(glob.glob(os.path.join(root, "data", "cache", "ferry", "ferry-slots-*.txt")))
+
+
+def ferry_label(paths):
+    """meta.json's sources.ferry_slots for these tables, oldest first."""
+    return "; ".join(FERRY_TABLES[y][0] for y in sorted(map(ferry_year, paths)))
+
+
+def ferry_source(paths):
+    """Where the newest of these tables was uploaded."""
+    return FERRY_TABLES[max(map(ferry_year, paths))][1]
 
 
 def ferry_year(path):
@@ -218,10 +238,12 @@ def _ferries(text, dates, items, year):
                               "place": FERRY_PLACE[r["company"]], "weight": 1.0})
 
 
-def build_triggers(root, start, days=28, gtfs_dir=None, ferry_path=None):
+def build_triggers(root, start, days=28, gtfs_dir=None, ferry_paths=None):
     """Up to `days` days from `start`, clamped to the earliest timetable end, so no day is claimed that a feed
     doesn't cover (otherwise those days would silently show no last DART or Luas).
-    gtfs_dir defaults to the frozen test snapshot data/cache/gtfs; deploys pass data/cache/gtfs-live."""
+    gtfs_dir defaults to the frozen test snapshot data/cache/gtfs; deploys pass data/cache/gtfs-live. ferry_paths
+    defaults to every slot table in data/cache/ferry; each is applied to its own year only, and ferries_to is the end
+    of the run of years from the start's that have a table (K2)."""
     gtfs_dir = gtfs_dir or os.path.join(root, "data", "cache", "gtfs")
     feeds = {name: Feed(os.path.join(gtfs_dir, name))
              for name in ("GTFS_Irish_Rail.zip", "GTFS_LUAS.zip")}
@@ -235,10 +257,17 @@ def build_triggers(root, start, days=28, gtfs_dir=None, ferry_path=None):
     items, no_service = [], []
     _rail(feeds["GTFS_Irish_Rail.zip"], dates, items, no_service)
     _luas(feeds["GTFS_LUAS.zip"], dates, items)
-    ferry_path = ferry_path or os.path.join(root, "data", "cache", "ferry", "ferry-slots-2026.txt")
-    year = ferry_year(ferry_path)
-    with open(ferry_path, encoding="utf-8") as fh:
-        _ferries(fh.read(), dates, items, year)
+    years = set()
+    for path in ferry_paths or ferry_tables(root):
+        year = ferry_year(path)
+        if year in years:
+            raise ValueError(f"{path}: a second slot table for {year}")
+        years.add(year)
+        with open(path, encoding="utf-8") as fh:
+            _ferries(fh.read(), dates, items, year)
+    year = start.year - 1
+    while year + 1 in years:
+        year += 1
     items.sort(key=lambda i: (i["t"], i["kind"], i["label"]))
     return {"from": dates[0].isoformat(), "to": dates[-1].isoformat(), "no_service": no_service, "items": items,
             "ferries_to": f"{year}-12-31"}

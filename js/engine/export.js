@@ -3,15 +3,16 @@
 import { serviceDate } from './stats.js';
 export const CSV_HEADER = 'stand,joined_at,ended_at,wait_min,outcome,censored,followed_top_pick,join_source,cabs_ahead,people,demand_level,demand_score,model,params,bundle,confirmed,creeps,left_via,cabs_ahead_est,detect,off_shift,long'; // long: ADR 0017
 
-export function toJSON({ events, waits, meta, device, shifts = [], planOpens = [], arrival = [], spells = [], receipts = [] }) {
+export function toJSON({ events, waits, meta, device, shifts = [], planOpens = [], arrival = [], spells = [], receipts = [], checks = [], phone = null }) {
   // features tells readers this export may hold unconfirmed automatic waits and review edits (ADR 0005), and shifts
   // with waits marked off_shift (ADR 0010; the shifts are also derivable from the events)
   // and the times the Tonight sheet was opened (ADR 0015: kept in settings, not the event log, so no shift or wait reads them)
   // and the arrival-judging records (ADR 0022: Kerb's once-only switch-off and his own switch; beside the log for the same reason)
   // and the Next fare spells (ADR 0029: derived from free/hired events and rank fares; a restore re-derives them)
   // and the receipts he typed in (ADR 0031: beside the log, never in it, so no shift or wait reads them)
+  // and his "Meter?" readings (K4: their own list beside the receipts; numbers only, never a place)
   return JSON.stringify({ schema: 'kerb-log/1', device, meta: { ...meta, features: ['auto_join', 'review', 'shifts', 'plan_opens', 'verdict', 'ledger', 'fares'] }, events, waits, shifts,
-    plan_opens: planOpens, arrival, spells, fares: { receipts } }, null, 1);
+    plan_opens: planOpens, arrival, spells, fares: { receipts, checks }, ...(phone ? { phone } : {}) }, null, 1); // K5: the shift file (ADR 0035)
 }
 
 const cell = (v) => {
@@ -43,7 +44,9 @@ export function backupDue(waits, lastBackup, now, { persisted = null, startHour 
   for (const e of events) {
     const t = Date.parse(e.t);
     if (e.wait && !offShift.has(e.wait) && ['confirm', 'edit', 'void', 'trip'].includes(e.type) && t > after) changed.set(e.wait, Math.min(changed.get(e.wait) ?? t, t));
-    if ((e.type === 'free' || e.type === 'hired') && t > after) changed.set(`ledger:${e.t}`, t); // ADR 0029: only ever written on shift
+    // ADR 0029: only ever written on shift; ADR 0039: a priced trip's marks are written later than the moments they name
+    const at = e.detected_at ? Date.parse(e.detected_at) : t;
+    if (['free', 'hired', 'undo'].includes(e.type) && at > after) changed.set(`ledger:${e.t}`, at);
   }
   if (!changed.size) return { due: false, days: 0, count: 0 };
   const marks = [...changed.keys()].filter((k) => k.startsWith('ledger:')).length;

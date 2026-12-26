@@ -1,9 +1,16 @@
 // Settings (spec §8) and attribution.
 import { h, iconButton } from './dom.js';
 import { wakeSupported } from '../platform/wake.js';
+import { MET_CREDIT } from '../platform/weather.js';
 import { arrivalJudged, arrivalState, arrivalNote } from '../engine/judge.js';
 
 const opt = (value, label, current) => h('option', { value, selected: value === current }, label);
+
+// K7 (docs/k7-blind-run.md, ADR 0037): the roadmap's kill, "after two rounds, publish the honest figure in Settings and
+// stop". The fresh blind run of record of 16 Dec, scored once and published as it came, beside the first blind run.
+const BLIND_FIGURE = "Tested blind: two outside AI models (OpenAI's Codex and Google's Gemini), which never saw Kerb, "
+  + 'wrote 150 trips the way drivers type them. The right place was among the first three suggestions for '
+  + "124 of 150 (82.7%). The first such test, before this version's fixes, found 121 of 150 (80.7%). The aim is 90%.";
 
 export function settings(S, A, parts) {
   const st = S.settings;
@@ -43,12 +50,14 @@ export function settings(S, A, parts) {
       h('p', { class: 'note', 'data-test': 'show-a-driver-url' }, 'truffle-hunter.github.io/kerb'),
       h('h3', {}, 'About the estimates'),
       h('p', {}, "Kerb shows where demand is likely, never how long you'll wait: no one has measured waits at Dublin ranks yet. Every weight is a guess until drivers log real waits."),
+      h('h3', {}, 'How well Where to finds places'),
+      h('p', { 'data-test': 'where-to-blind' }, BLIND_FIGURE),
       h('h3', {}, 'Data'),
       h('ul', {},
         h('li', {}, 'Stands: Dublin City Council Taxi Bye-Laws 2015 (all four schedules); S.I. 546/2002 for the counties (status unconfirmed).'),
         h('li', {}, 'Map and road network: © OpenStreetMap contributors, ODbL. The derived road graph is available on request.'),
         h('li', {}, 'Timetables: Transport for Ireland GTFS (CC BY 4.0). Ferries: Dublin Port slot times 2026.'),
-        h('li', {}, 'Rain: Met Éireann forecast (CC BY 4.0).'),
+        h('li', { 'data-test': 'met-credit' }, 'Rain and weather warnings: Met Éireann.', MET_CREDIT.map((s) => h('p', { class: 'note' }, s))),
         h('li', {}, 'Pubs and nightclubs: Tailte Éireann valuation list (CC BY). Hotel rooms: Fáilte Ireland register (CC BY).'),
         h('li', {}, `Data bundle ${S.data.meta.bundle_version}, built ${S.data.meta.built_at}; events list updated ${S.data.meta.events.updated}.`))),
   ];

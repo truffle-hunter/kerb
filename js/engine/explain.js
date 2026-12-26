@@ -18,6 +18,11 @@ const LESS = { pub: 'fewer pubs', club: 'fewer nightclubs', room: 'fewer hotel r
   last_rail: 'further from the station', live_rail: 'further from the station', last_luas: 'further from the Luas',
   live_luas: 'further from the Luas', ferry: 'further from the ferry', late_arrival: 'further from the airport' };
 
+/** The one public test of the demand guess, its misses included (ADR 0038): params.proof holds the scores in 100. */
+export const proofLine = (p) => `Checked once against council street counters: Kerb named the busier of two city-centre streets ${p.kerb[2025]} times in 100 `
+  + `on 2025 counts and ${p.kerb[2024]} on 2024. Distance from O'Connell Bridge alone scored ${p.distance[2025]} and ${p.distance[2024]}. `
+  + 'People on a street are not fares; nobody counts taxi hails in Dublin.';
+
 /** Whole percents that add up to exactly 100 (largest remainder; ties go to the earlier row). */
 function percents(values) {
   const total = sum(values);

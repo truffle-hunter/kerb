@@ -1,12 +1,14 @@
 // Stats (spec §8b): the driver's own history on this phone. Past only; never a prediction (ADR 0002, ADR 0005).
-import { h, iconButton } from './dom.js';
+import { h, iconButton, METER_PAD } from './dom.js';
 import { computeStats } from '../engine/stats.js';
 import { dublinTime, dublinParts, hhmm } from '../engine/time.js';
 import { onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { wavesSplit } from '../engine/tonight.js';
 import { soloFor, soloCopy, effectFor, arrivalCopy } from '../engine/judge.js';
-import { spellsLine, coverageLine } from '../engine/ledger.js';
+import { spellsLine, coverageLine, meterMissing } from '../engine/ledger.js';
 import { receiptsLine } from '../engine/fare.js';
+import { checksLine } from '../engine/farecheck.js';
+import { verdict as fareVerdict } from '../engine/fareverdict.js';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -42,6 +44,8 @@ export function stats(S, A, parts) {
     ts ? h('div', { 'data-test': 'stats-this-shift' }, h('h3', {}, `This shift: since ${hhmm(new Date(ts.start))}`), h('p', {}, line(ts))) : null,
     ls ? h('h3', {}, ls.start ? `Last shift: ${dayName(ls.date)}, ${hhmm(new Date(ls.start))}–${hhmm(new Date(ls.end))}` : `Last shift: ${dayName(ls.date)}`) : null,
     ls ? h('p', { 'data-test': 'stats-last-shift' }, line(ls)) : null,
+    ls && ls.start ? lateMeter(S, A, ls) : null,
+    yourHours(S, parts),
     dropOffs(S), // ADR 0029: outside the rank-wait block, so a driver with no rank waits still sees his spells
     fares(S), // ADR 0031: receipts are typed in apart from waits, so they show with no waits too
     st.total ? [
@@ -66,14 +70,46 @@ export function stats(S, A, parts) {
     h('p', { class: 'note' }, 'These are your past waits. They are not a forecast.'))];
 }
 
+/** The meter for a shift that ended by itself, in End shift's two boxes: his hours, and how much of his log is complete,
+ * run on it. Kerb never ends or opens a shift from here. */
+function lateMeter(S, A, ls) {
+  const last = S.data.params.ledger && meterMissing(S.shifts, S.events, S.now, S.data.params.shift.summary_show_h);
+  if (!last || last.start !== ls.start) return null;
+  const box = (key, label) => h('label', {}, label, h('input', { type: 'text', ...METER_PAD[key], autocomplete: 'off',
+    'data-test': `late-${key}`, value: S.late[key], oninput: (e) => { S.late[key] = e.target.value; } }));
+  return h('div', { class: 'latemeter', 'data-test': 'late-meter' },
+    h('div', { class: 'meter' }, box('hires', 'Meter hires'), box('fares', 'Meter fares €')),
+    h('button', { class: 'btn small', 'data-test': 'late-save', onclick: () => A.lateMeter(last.end) }, 'Save'),
+    h('p', { class: 'note', 'data-test': 'late-msg', role: 'status' }, S.late.msg));
+}
+
+/** ADR 0040: his Standard-rate shifts against his Premium-rate ones. Its code comes after the first price, so Stats opened
+ * before that has no section yet. Worked out again only when the log or the date changes: 150 shifts take 15 ms on a Mac. */
+let hoursMemo = null;
+function yourHours(S, parts) {
+  const P = S.data.params.hours;
+  if (!P || !S.later || !S.later.hoursTable) return null;
+  if (!hoursMemo || hoursMemo.spells !== S.counted || hoursMemo.n !== S.events.length || hoursMemo.date !== parts.date) {
+    const { hoursTable, hoursLines } = S.later;
+    hoursMemo = { spells: S.counted, n: S.events.length, date: parts.date,
+      lines: hoursLines(hoursTable({ shifts: S.shifts, events: S.events, spells: S.counted, cal: S.data.tariffs.calendar, now: S.now, P }), P) };
+  }
+  const { lines } = hoursMemo;
+  return lines.length ? h('div', { class: 'yourhours', 'data-test': 'stats-hours' }, h('h3', {}, 'Your hours'),
+    lines.map((l) => (l.kind === 'group' ? h('h4', {}, l.text) : h('p', l.kind === 'text' ? {} : { class: l.kind },
+      l.text.split(' · ').flatMap((x, i, a) => [h('span', { class: a.length > 1 ? 'nowrap' : null }, x + (i < a.length - 1 ? ' ·' : '')), ' ']))))) : null; // breaks only at a dot
+}
+
 /** ADR 0031: his receipts against Kerb's By-km range, in the past tense. */
 function fares(S) {
   const line = receiptsLine(S.receipts || [], S.data.tariffs, S.data.params, S.data.meta);
   const np = S.noPick && S.noPick.n ? S.noPick : null; // ADR 0033 (design §5): a count only, never what he typed
   const miss = np ? `Where to: ${np.n} search${np.n === 1 ? '' : 'es'} ended without a place picked${np.since ? ` since ${dayMonth(np.since)}` : ''}.` : null;
-  if (!line && !miss) return null;
-  return h('div', { 'data-test': 'stats-fares' }, h('h3', {}, line ? 'Fares you typed in' : 'Where to'),
-    line ? h('p', { 'data-test': 'stats-receipts' }, line) : null, miss ? h('p', { 'data-test': 'stats-nopick' }, miss) : null);
+  const checks = checksLine(S.verdict || fareVerdict(S.checks || [])); // K4: his "Meter?" readings
+  if (!line && !miss && !checks) return null;
+  return h('div', { 'data-test': 'stats-fares' }, h('h3', {}, line ? 'Fares you typed in' : checks ? 'Meter readings' : 'Where to'),
+    line ? h('p', { 'data-test': 'stats-receipts' }, line) : null, checks ? h('p', { 'data-test': 'stats-checks' }, checks) : null,
+    miss ? h('p', { 'data-test': 'stats-nopick' }, miss) : null);
 }
 const dayMonth = (iso) => { const p = dublinParts(new Date(iso)); return `${p.day} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][p.month - 1]}`; };
 
@@ -81,7 +117,7 @@ const dayMonth = (iso) => { const p = dublinParts(new Date(iso)); return `${p.da
 function dropOffs(S) {
   const P = S.data.params.ledger;
   if (!P) return null;
-  const a = spellsLine(S.spells, P), b = coverageLine(S.spells, S.events, S.shifts);
+  const a = spellsLine(S.counted, P, S.spells.length - S.counted.length), b = coverageLine(S.spells, S.events, S.shifts);
   if (!a && !b) return null;
   return h('div', { 'data-test': 'stats-dropoffs' }, h('h3', {}, 'Drop-offs'),
     a ? h('p', { 'data-test': 'stats-spells' }, a) : null, b ? h('p', { 'data-test': 'stats-coverage' }, b) : null);

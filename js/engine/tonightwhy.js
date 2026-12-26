@@ -2,7 +2,7 @@
 // reason a row is on the night, as plain strings, like explain() does for a rank. Pure: all wording and arithmetic live
 // here; the sheet only maps fields to nodes. Ranks are judged at each item's own time, never at now. Nothing here
 // predicts a wait (ADR 0002), shows a drive, arrival or leave-by clock (ADR 0003), or touches the score.
-import { nightRows, rowKey, quietKey, rowWindow, rowRecord, recordLine, tariffBand, cabsOut, spans, forecastFresh, dayLabel,
+import { nightRows, rowKey, quietKey, rowWindow, rowRecord, recordLine, tariffBand, spans, forecastFresh, dayLabel,
   stripClock } from './tonight.js';
 import { status } from './legal.js';
 import { distM } from './geo.js';
@@ -138,11 +138,12 @@ function eventWhen(ctx, x) {
   return [line, src ? `Source: ${src}; ${list || "Kerb's events list."}` : list || "Time from Kerb's events list."].filter(Boolean);
 }
 
-function timetableSource(ctx, kind) {
+function timetableSource(ctx, kind, item) {
   const S = (ctx.meta && ctx.meta.sources) || {};
-  if (kind === 'ferry') {
-    const y = /(\d{4})/.exec(S.ferry_slots || '');
-    return `Source: Dublin Port ${y ? `${y[1]} ` : ''}slot list. Scheduled, not live.`;
+  if (kind === 'ferry') { // one label per year's table, "… | 2026; … | 2027": the ferry's own year names it (K2 review 4)
+    const years = (S.ferry_slots || '').match(/\d{4}/g) || [], own = item && item.t != null && dublinParts(item.t).date.slice(0, 4);
+    const y = years.includes(own) ? own : years[0];
+    return `Source: Dublin Port ${y ? `${y} ` : ''}slot list. Scheduled, not live.`;
   }
   const d = /(\d{4}-\d\d-\d\d)/.exec(S.gtfs || '');
   return `Source: NTA timetable${d ? ` of ${dMon(d[1])}` : ''}. Scheduled, not live.`;
@@ -170,19 +171,17 @@ function lead(row, x) {
   }
 }
 
-/** "{tariff} · {cabs} · {rain}" over [from, to] (spec §7). A zero-length span still meets its hourly step (plan review I1). */
+/** "{tariff} · {rain}" over [from, to] (spec §7). A zero-length span still meets its hourly step (plan review I1). */
 function hourLine(from, to, forecast, now, params, cal) {
   const P = params.plan;
-  const tar = spans(from, to, (t) => tariffBand(t, cal)), cab = spans(from, to, (t) => cabsOut(t, P)); // C12: the NTA calendar
+  const tar = spans(from, to, (t) => tariffBand(t, cal)); // C12: the NTA calendar
   const tariff = `${cap(tar[0].value)} tariff${tar.slice(1).map((s) => `, then ${cap(s.value)} from ${hhmm(s.from)}`).join('')}`;
-  const cabs = cab.length === 1 ? `${cab[0].value} cabs out (survey, not live)`
-    : `${cab[0].value}${cab.slice(1).map((s) => `, then ${s.value}`).join('')} cabs out from ${cab.slice(1).map((s) => hhmm(s.from)).join(', ')} (survey, not live)`;
   let rain = 'no forecast';
   if (forecastFresh(forecast, now, P)) {
     const hourly = forecast.steps.filter((s) => s.to - s.from === HOUR && s.from <= to && s.to > from);
     if (hourly.length) rain = hourly.some((s) => s.mm >= params.demand.rain_mm) ? 'rain forecast' : 'no rain forecast';
   }
-  return `${tariff} · ${cabs} · ${rain}`;
+  return `${tariff} · ${rain}`;
 }
 
 /** Up to three other rows worth a small dot or more whose counting windows overlap this one's, in time order (J8). */
@@ -263,7 +262,7 @@ export function rowDetail({ ctx, now, forecast = null, waits = [], key, night = 
   } else {
     const per = row.items.map((i) => (multi ? itemRank(ctx, i, now) : { text: '', go: null })); // ADR 0018: each line's rank as a Go
     when = [...row.items.map((i, k) => `${hhmm(i.t)} ${stripClock(i.label, i.t)}${per[k].text}`),
-      ...(TIMETABLE.has(row.kind) ? [timetableSource(ctx, row.kind)] : [])];
+      ...(TIMETABLE.has(row.kind) ? [timetableSource(ctx, row.kind, row.items[0])] : [])];
     whenGo = [...per.map((p) => p.go), ...(TIMETABLE.has(row.kind) ? [null] : [])];
     if (!multi && x.place) take(placeRanks(ctx, x, now));
   }

@@ -1,5 +1,5 @@
 // The glance screen (spec §8): one recommendation, two alternatives, the next hour, the logger bar.
-import { h, iconButton, fmtKm, legalLine, minutesAgo } from './dom.js';
+import { h, iconButton, fmtKm, legalLine, minutesAgo, METER_PAD } from './dom.js';
 import { bearingDeg, cardinal } from '../engine/geo.js';
 import { navUrl } from '../platform/nav.js';
 import { hhmm, dublinParts } from '../engine/time.js';
@@ -13,6 +13,7 @@ import { shiftSummary, onShiftMinutes, fatigueStage } from '../engine/shift.js';
 import { dwelling } from '../engine/logger.js';
 import { adviceLine } from '../engine/nextfare.js';
 import { fareBar } from './fare.js';
+import { due, euros } from '../engine/farecheck.js';
 
 const WD = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -127,7 +128,8 @@ function restBlock(S, A) {
       hist(S, r.stand.id, 'althist', 'alt-history'),
       // ADR 0023: why his report moved it down, in his words; its demand and level above are untouched
       r.demoted ? h('p', { class: 'althist', 'data-test': 'alt-demoted' }, demoteLine(r.demoted, r.stand.id, S.now)) : null)),
-    nextHour(S, A, next));
+    nextHour(S, A, next),
+    warningLine(S, A));
 }
 
 /** Off shift (ADR 0015): the way into "Tonight", a quiet line with an underlined cue, like "Why?", on the off-shift bar
@@ -139,6 +141,13 @@ function tonightCard(S, A) {
     'aria-label': `${S.tonightCard}. Open the night ahead`, onclick: () => A.openTonight('tonight-card') },
   h('span', { class: 'whycue' }, 'Tonight'), S.tonightCard.replace(/^Tonight/, ''));
 }
+
+/** ADR 0038: Met Éireann's most urgent warning for Dublin, under the next hour, on shift and off: it is last in the part
+ * that scrolls, so it never takes room from the pick. Its own headline, on two lines at most: the hazard is its fifth
+ * word, and one line cut it off. The sheet has it in full. */
+const warningLine = (S, A) => (S.warning && !S.firstRun ? h('button', { class: 'tonightopen warningopen', type: 'button', 'data-test': 'glance-warning',
+  'aria-haspopup': 'dialog', 'aria-label': `Met Éireann: ${S.warning.headline}. Open the night ahead`, onclick: () => A.openTonight('glance-warning') },
+h('span', { class: 'warningtext' }, `Met Éireann: ${S.warning.headline}`)) : null);
 
 /** The next hour. On shift it is also the way into "Tonight" (ADR 0015): the same words, then a quiet "Tonight" cue. */
 function nextHour(S, A, next) {
@@ -259,10 +268,33 @@ export function adviceShown(S) {
   return a && S.byId[a.id] && isUsable(status(S.byId[a.id], S.now, S.ctx)) ? a : null;
 }
 
+/** K4 (design §8): "Meter?" once a priced Where-to trip has been driven and he is parked, within 3 hours, on the glance
+ * with no rank wait open, End shift and the Fare sheet shut. It takes the ledger's row and outranks it. */
+export const meterUp = (S) => !!(S.view === 'glance' && !S.firstRun && S.logger.mode === 'idle' && S.shiftView !== 'end'
+  && !(S.fare && S.fare.open) && due(S.fareQuote, S.fareLock, S.lockS.movedAt, S.shownAt, S.now.getTime(),
+    S.fix ? [S.fix.lon, S.fix.lat] : null, S.quotePick, S.quoteTo));
+
+/** The "Meter?" box: the place's name while Kerb holds it in memory, else the km; Save once what he typed is a fare;
+ * Skip; and "We went somewhere else". Each button carries the quote it was drawn for (ADR 0020). */
+function meterStrip(S, A) {
+  const q = S.fareQuote, c = S.fareCheck;
+  return h('section', { class: 'ledger farecheck', 'data-test': 'farecheck-row', 'aria-label': 'Meter reading' },
+    h('label', { class: 'q', for: 'farecheck-eur', 'data-test': 'farecheck-q' },
+      S.fareQuoteName ? `Meter for ${S.fareQuoteName}?` : `Meter for the ${q.km} km trip?`),
+    h('div', { class: 'meter' },
+      h('input', { id: 'farecheck-eur', type: 'text', inputmode: 'decimal', autocomplete: 'off', placeholder: '€', value: c.text,
+        'data-test': 'farecheck-eur', oninput: (e) => A.fareCheckType(e.target.value) }),
+      h('button', { class: 'btn', 'data-test': 'farecheck-save', disabled: euros(c.text) == null, onclick: () => A.fareCheckSave(q.t) }, 'Save')),
+    h('label', { class: 'changed' }, h('input', { type: 'checkbox', 'data-test': 'farecheck-changed', checked: c.changed,
+      onchange: (e) => A.fareCheckChanged(e.target.checked) }), 'We went somewhere else'),
+    h('button', { class: 'btn quiet', 'data-test': 'farecheck-skip', onclick: () => A.fareCheckSkip(q.t) }, 'Skip'));
+}
+
 /** The Next fare ledger (ADR 0029): Dropped off, then how the next fare came. A strip over the idle bar, its own row of
  * the shell, so it takes its room from the middle and nothing in the bar moves when it comes and goes (plan review I7).
  * Each button carries the mark it was drawn for: a tap landing after the strip changed writes nothing (ADR 0020). */
 function ledgerStrip(S, A) {
+  if (meterUp(S)) return meterStrip(S, A); // K4: Meter first, then Dropped off
   if (!ledgerUp(S)) return null;
   const L = S.ledger;
   if (L.mode !== 'free') {
@@ -271,12 +303,16 @@ function ledgerStrip(S, A) {
       h('button', { class: 'btn', 'data-test': 'btn-free', onclick: () => A.free(L.since) }, 'Dropped off'));
   }
   const ch = (c, label) => h('button', { class: 'btn', 'data-test': `btn-hired-${c}`, onclick: () => A.hired(c, L.since) }, label);
-  const a = adviceShown(S);
+  const a = adviceShown(S), last = S.events.findLast((e) => e.type === 'free' && e.t === L.since);
+  // ADR 0039: a drop-off his answer about a priced trip logged says so, and can be taken back while he is still there
+  const back = S.tripFree && S.tripFree.t === L.since;
   return h('section', { class: 'ledger free', 'data-test': 'ledger-row', 'aria-label': 'Next fare' },
     a ? h('p', { class: 'advice', 'data-test': 'ledger-advice' }, adviceLine(a)) : null,
-    h('p', { class: 'q', 'data-test': 'ledger-q' }, h('span', { class: 'nowrap' }, `Free since ${hhmm(new Date(L.since))}.`), ' ',
+    h('p', { class: 'q', 'data-test': 'ledger-q' }, h('span', { class: 'nowrap' }, `Free since ${hhmm(new Date(L.since))}${last && last.priced ? '' : '.'}`), ' ',
+      last && last.priced ? [h('span', { class: 'nowrap' }, '(priced trip).'), ' '] : null,
       h('span', { class: 'nowrap' }, 'Next fare:')),
-    quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-free-again', onclick: () => A.free(L.since) }, 'Dropped off again')),
+    quiet(back ? h('button', { class: 'btn quiet', 'data-test': 'btn-not-dropoff', onclick: () => A.undoTrip(L.since) }, 'Not a drop-off')
+      : h('button', { class: 'btn quiet', 'data-test': 'btn-free-again', onclick: () => A.free(L.since) }, 'Dropped off again')),
     h('div', { class: 'channels', role: 'group', 'aria-label': 'Next fare' }, ch('hail', 'Hail'), ch('app', 'App'), ch('phone', 'Phone')));
 }
 
@@ -294,7 +330,7 @@ function endShiftBar(S, A) {
     quiet(h('button', { class: 'btn quiet', 'data-test': 'btn-shift-keep', onclick: A.keepGoing }, 'Keep going')));
 }
 
-const meterBox = (S, key, label) => h('label', {}, label, h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', autocomplete: 'off',
+const meterBox = (S, key, label) => h('label', {}, label, h('input', { type: 'text', ...METER_PAD[key], autocomplete: 'off',
   'data-test': `meter-${key}`, value: S.meterText[key], oninput: (e) => { S.meterText[key] = e.target.value; } }));
 
 /** Off shift (ADR 0010): nothing is logged. One tap starts the shift; stopped at a rank, the line offers it there (and

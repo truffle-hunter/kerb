@@ -6,9 +6,11 @@
 # The last step turns a run red after publishing when the events list needs a hand session (recheck_events.py
 # --hand): a venue page gave no events, the add gate kept a 3Arena act out, a timed event within 14 days is on a
 # venue page but not in the list, the list has no event from today on, or it was last confirmed over 14 days ago.
-# The same step goes red when the fares need a full deploy (C12, ADR 0031; .github/kerb/check_order.py --gate): the
-# Statute Book has a fares order Kerb does not carry, a toll has no price for today, or the order has not been read
-# for over 7 days. The refresh reads the order every day and publishes the day its order or start date changes.
+# The same step goes red when the fares, tolls or ferries need a full deploy (C12, ADR 0031; K2; .github/kerb/check_order.py
+# --gate): the Statute Book has a fares order Kerb does not carry, or the order has not been read for over 7 days; Dublin
+# Port has uploaded a slot table after Kerb's; or within 14 days a toll has no price or the ferries no slot times, and TII
+# or Dublin Port has published the missing year or cannot be read. A year not yet published is a notice, not red.
+# The refresh reads all three every day and publishes the day the fares order or its start date changes.
 name: refresh
 
 on:
@@ -98,14 +100,17 @@ jobs:
           mkdir -p "$STAGE"
           rsync -a --exclude .git --exclude .github --exclude README.md --exclude .nojekyll ./ "$STAGE"/
           python -I -B .github/kerb/refresh_dynamic.py "$STAGE" --date "$D" --gtfs-dir "$RUNNER_TEMP/gtfs" \
-            --events "$RUNNER_TEMP/events.csv" --ferry .github/kerb/ferry-slots-2026.txt --fares
+            --events "$RUNNER_TEMP/events.csv" $(printf -- '--ferry %s ' .github/kerb/ferry-slots-*.txt) --fares
           python -I -B - "$STAGE" >> "$GITHUB_STEP_SUMMARY" <<'PY'
           import json, sys
           t = json.load(open(sys.argv[1] + "/data/triggers.json"))
-          f = json.load(open(sys.argv[1] + "/data/meta.json")).get("fares")
+          m = json.load(open(sys.argv[1] + "/data/meta.json"))
+          f, tl, sl = m.get("fares"), m.get("tolls"), m.get("slots")
           print("### Coverage")
           print(f"- Trains, trams and ferries {t['from']} to {t['to']}; ferry slot times known to {t['ferries_to']}")
           print(f"- Fares order {f['order']} from {f['from'] or 'a date not read'}, read {f['looked']}" if f else "- Fares order: never read")
+          print("- TII toll notices up to " + ", ".join(f"{k} {y}" for k, y in tl["years"].items()) + f", read {tl['looked']}" if tl else "- TII toll notices: never read")
+          print(("- Dublin Port slot tables: " + (f"{sl['newer']['title']} uploaded {sl['newer']['date']}, newer than Kerb's" if sl["newer"] else "none newer than Kerb's") + f", read {sl['looked']}") if sl else "- Dublin Port slot tables: never read")
           PY
 
       - name: Smoke test the staged copy (real clock)
@@ -179,7 +184,7 @@ jobs:
           echo "::error::The refresh failed after publishing; its commit $SHA was reverted."
           exit 1
 
-      - name: Fail, after publishing, if the events list needs a hand session or the fares a full deploy
+      - name: Fail, after publishing, if the events list needs a hand session or the fares, tolls or ferries a full deploy
         run: |
           red=0
           python -I -B .github/kerb/check_order.py --gate "$STAGE" --date "$D" || red=1

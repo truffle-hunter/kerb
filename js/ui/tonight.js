@@ -34,12 +34,24 @@ const quietRow = (e, A) => {
     h('span', { class: 'tntitle' }, 'Quiet · nothing scheduled', ' ', cue())));
 };
 
-const weekRow = (w, i) => h('li', { class: `tnweek${w.standsOut ? ' out' : ''}`, 'data-test': 'tonight-week-row', 'data-stands-out': String(w.standsOut) },
-  h('span', { class: 'tnday' }, i === 0 ? `${w.label}, tonight` : w.label),
+/** One date of the week (spec 2026-12-24 §D): its day and its night, each with the meter's rate and then what is scheduled,
+ * and his own past shifts of that weekday. In date order, never ranked. */
+const weekHalf = (label, x, out = false) => h('div', { class: 'tnhalf', 'data-test': `week-${label.toLowerCase()}` },
+  h('span', { class: 'tnlabel' }, label),
+  h('span', { class: 'tnrate' }, x.rate, x.rain ? ' · Rain' : ''),
   h('span', { class: 'tnwhat' },
-    !w.loaded ? 'Not loaded yet' : w.top.length ? w.top.map((r) => r.short).join(' · ') : 'Nothing scheduled',
-    w.rain ? ' · Rain' : '',
-    w.standsOut ? [' · ', h('b', {}, 'Stands out')] : null));
+    !x.loaded ? 'Not loaded yet' : x.top.length ? x.top.map((r) => r.short.replace(' ', '\u00a0')).join(' · ') : 'Nothing scheduled', // a clock stays with its name
+    ...(out ? [' · ', h('b', {}, 'Stands out')] : [])));
+const weekRow = (w, i) => h('li', { class: `tnweek${w.standsOut ? ' out' : ''}`, 'data-test': 'tonight-week-row', 'data-stands-out': String(w.standsOut) },
+  h('span', { class: 'tnday' }, i === 0 ? `${w.label}, ${w.day ? 'today' : 'tonight'}` : w.label),
+  w.day ? weekHalf('Day', w.day) : null,
+  weekHalf('Night', w, w.standsOut),
+  w.yours ? h('p', { class: 'note', 'data-test': 'week-yours' }, w.yours) : null);
+
+/** Met Éireann's warnings and advisories, whole and unaltered (ADR 0038); every word from outside is set as text. */
+const NOT_ASKED = { line: 'Weather warnings not checked yet.', items: [] }; // the same words as before the first answer: the engine loads after the first price
+const warningBlock = (w) => h('section', { class: 'tnwarning', 'data-test': w.status === 'Advisory' ? 'tonight-advisory' : 'tonight-warning' },
+  h('h3', {}, w.head), h('p', {}, h('b', {}, w.headline)), h('p', { class: 'note' }, w.when), h('p', { class: 'note' }, w.facts), w.lines.map((l) => h('p', {}, l)));
 
 const fact = (label, value, test) => h('div', { class: 'tnfact' }, h('dt', {}, label), h('dd', { 'data-test': test }, value));
 
@@ -50,7 +62,7 @@ const baseKey = (S) => [Math.floor(S.now / 60000), S.forecast ? +S.forecast.fetc
 let memo = { key: null, model: null }, memoRow = { key: null, detail: null };
 function model(S) {
   const key = baseKey(S);
-  if (memo.key !== key) memo = { key, model: tonightModel({ ctx: S.ctx, now: S.now, forecast: S.forecast, waits: S.waits, shifts: S.shifts }) };
+  if (memo.key !== key) memo = { key, model: tonightModel({ ctx: S.ctx, now: S.now, forecast: S.forecast, waits: S.waits, shifts: S.shifts, events: S.events }) };
   return memo.model;
 }
 function detailOf(S) {
@@ -200,7 +212,7 @@ function detailSheet(S, A) {
 export function tonightSheet(S, A) {
   if (S.tonight && S.tonight.row) return detailSheet(S, A);
   if (S.tonight && S.tonight.long) return longSheet(S, A);
-  const m = model(S);
+  const m = model(S), warn = S.later ? S.later.warningsModel(S.warn, S.now, S.data.params.warn) : NOT_ASKED;
   const body = [
     m.timetable.current ? null : h('p', { class: 'warn', 'data-test': 'tonight-stale' },
       `Timetables out of date (they ran to ${m.timetable.to ? dayLabel(m.timetable.to) : 'an earlier date'}): trains, trams and ferries not shown`),
@@ -209,14 +221,17 @@ export function tonightSheet(S, A) {
     m.ferryNote ? h('p', { class: 'note', 'data-test': 'tonight-ferries' }, m.ferryNote) : null, // ADR 0019
     longButton(A), // ADR 0017
     h('p', { class: 'tnrain', 'data-test': 'tonight-rain' }, m.rain),
+    warn.line ? h('p', { class: 'note', 'data-test': 'tonight-warnline' }, warn.line) : null,
+    warn.items.filter((w) => w.status !== 'Advisory').map(warningBlock),
     h('dl', { class: 'tnfacts' },
-      fact('Cabs out (NTA 2026 survey, not live)', m.cabs, 'tonight-cabs'),
       fact('Tariff (NTA calendar, public holidays included)', m.tariff, 'tonight-tariff')),
     h('h3', {}, 'This week'),
     h('ol', { class: 'tnweeks' }, m.week.map(weekRow)),
-    m.hours.length ? [h('h3', {}, 'Your hours'),
+    h('p', { class: 'note', 'data-test': 'week-foot' }, "Rates are the law (S.I. 479/2024). Kerb doesn't know which hours pay best; Stats shows your own."),
+    m.hours.length ? [h('h3', {}, 'Your rank fares tonight'), // not "Your hours": that is Stats' section (ADR 0040)
       m.hours.map((x) => h('p', { 'data-test': 'tonight-hours' }, h('b', {}, x.label), `: ${x.text}`)),
       h('p', { class: 'note' }, 'Shown for you; not part of the demand guess.')] : null,
+    warn.items.filter((w) => w.status === 'Advisory').map(warningBlock), // rarely about driving, so after the week
     h('p', { class: 'note', 'data-test': 'tonight-honest' }, 'Timetables and guesses · your record is yours'),
   ];
   return h('div', { class: 'overlay why tonight', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'tonight-title', 'data-test': 'tonight-sheet',

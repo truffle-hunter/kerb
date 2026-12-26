@@ -2,6 +2,12 @@
 export const MET_URL = 'https://openaccess.pf.api.met.ie/metno-wdb2ts/locationforecast?lat=53.35;long=-6.26';
 const HOUR = 3600000;
 
+/** Met Éireann's licence notice asks for these five statements, word for word (ADR 0038). */
+export const MET_CREDIT = ['Copyright Met Éireann', 'Source www.met.ie',
+  'This data is published under a Creative Commons Attribution 4.0 International (CC BY 4.0). https://creativecommons.org/licenses/by/4.0/',
+  'Met Éireann does not accept any liability whatsoever for any error or omission in the data, their availability, or for any loss or damage arising from their use.',
+  'This material has been modified from the original'];
+
 /** {rainNextHourMm, issued} from the forecast XML, prorating hourly precipitation over [now, now + 1 h]; null if not covered. */
 export function parseForecast(xmlText, now) {
   const created = /<weatherdata[^>]*\screated="([^"]+)"/.exec(xmlText);

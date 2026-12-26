@@ -3,6 +3,7 @@
 // and the worker's answers onto nodes and does no arithmetic of its own.
 import { h, fmtKm } from './dom.js';
 import { byKm, bySpan, parseKm, scoreReceipt } from '../engine/fare.js';
+import { shownAs } from '../engine/farecheck.js';
 import { readQuery } from '../engine/places.js';
 import { distM, nearestOnLine } from '../engine/geo.js';
 import { navUrl } from '../platform/nav.js';
@@ -38,12 +39,29 @@ export function fareFrom(S) {
   return best ? { p: best.head, label: `From ${best.name}`, id: best.id } : { p: here, label: 'From here', id: null };
 }
 
+// K6 (ADR 0036): the tolls on Kerb's shortest route start ticked; his own taps (S.fare.tolls) win
+const CHIP = { m50: () => 'm50', 'port-tunnel': (t) => (t.north ? 'tunnel_n' : 'tunnel_s') };
+const TOLL_NAME = { m50: 'M50', 'port-tunnel': 'Port Tunnel', 'east-link': 'East-Link', m1: 'M1', m3: 'M3', m4: 'M4' };
+const routeTolls = (f) => ((f.trip && f.trip.tolls) || []);
+const routeOn = (f) => Object.fromEntries(routeTolls(f).filter((t) => CHIP[t.id]).map((t) => [CHIP[t.id](t), true]));
 const quote = (S, km) => ({ km, t: S.now, tariffs: S.data.tariffs, params: S.data.params, meta: S.data.meta,
-  adults: S.fare.adults, booked: S.fare.booked, tolls: S.fare.tolls, m50: S.settings.m50 || 'tag' });
+  adults: S.fare.adults, booked: S.fare.booked, tolls: { ...routeOn(S.fare), ...S.fare.tolls }, m50: S.settings.m50 || 'tag' });
+
+/** K6: the tolls on Kerb's shortest route, in the order passed; one Kerb has no price for says so. */
+function routeTollsLine(f) {
+  const ts = routeTolls(f);
+  if (!ts.length) return null;
+  const name = (t) => `${TOLL_NAME[t.id] || t.id}${t.id === 'port-tunnel' ? (t.north ? ' northbound' : ' southbound') : ''}`;
+  return `Tolls on Kerb's shortest route: ${ts.map((t) => (CHIP[t.id] ? name(t) : `${name(t)} (Kerb has no price for it)`)).join(', ')}.`;
+}
 
 /** What is priced now: a picked place's road km (a span off the map or along a street), else the km he typed; byKm's
  * model, {error} for a box that holds no distance yet, or null when there is nothing to price. */
 export function fareModel(S) {
+  const m = pricedModel(S);
+  return m && m.ok && S.verdict ? shownAs(m, S.verdict) : m; // K4: Floor or Checked, as his readings say
+}
+function pricedModel(S) {
   const f = S.fare;
   if (!f) return null;
   const t = f.to && !f.kmEdited ? f.trip : null;
@@ -63,7 +81,8 @@ export function keptLine(S) {
   if (!S.fare || S.now.getTime() - S.fare.at > S.data.params.fare.keep_min * 60000) return null;
   const m = fareModel(S);
   if (!m || !m.ok) return null;
-  return `${S.fare.to ? S.fare.to.name : `${m.km} km`} · €${m.range.low}–€${m.range.high} guess`;
+  const price = m.from != null ? `from €${m.from}` : `€${m.range.low}–€${m.range.high} ${S.verdict && S.verdict.state === 'checked' ? 'checked' : 'guess'}`;
+  return `${S.fare.to ? S.fare.to.name : `${m.km} km`} · ${price}`;
 }
 
 const LENS = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>';
@@ -183,7 +202,7 @@ function priced(S, A, m, after = null) {
     m.extras ? `extras ${exact(m.extras)}` : null,
     tolls.length ? `tolls ${exactSpan(tolls.reduce((a, c) => a + c.low, 0), tolls.reduce((a, c) => a + c.high, 0))}` : null].filter(Boolean).join(' · ');
   return [
-    h('p', { class: 'farerange', 'data-test': 'fare-range' }, `€${m.range.low}–€${m.range.high}`),
+    h('p', { class: 'farerange', 'data-test': 'fare-range' }, m.from != null ? `From €${m.from}` : `€${m.range.low}–€${m.range.high}`),
     after,
     m.soon ? h('p', { 'data-test': 'fare-soon' }, m.soon) : null,
     h('p', { 'data-test': 'fare-rate' }, m.rate),
@@ -228,11 +247,13 @@ function picked(S, A) {
   const notes = [
     m && m.along ? `Somewhere on ${to.name}: priced from one end of it to the other.` : null,
     f.number && to.label === 'Street' ? `No. ${f.number.toUpperCase()} isn't on Kerb's map: priced along the street.` : null];
+  const onRoute = routeTollsLine(f);
   return [
     h('p', { class: 'placename', 'data-test': 'fare-to-name', tabindex: '-1' }, to.name), // focus lands here after a pick
     h('p', { class: 'placewhat', 'data-test': 'fare-to-what' }, [to.label, to.area].filter(Boolean).join(' · ')),
     h('p', { 'data-test': 'fare-trip' }, tripLine(S, f)),
     ...notes.filter(Boolean).map((n) => h('p', { class: 'note', 'data-test': 'fare-along' }, n)),
+    onRoute ? h('p', { class: 'note', 'data-test': 'fare-route-tolls' }, onRoute) : null,
     none ? kmBox : null,
     ...(m ? priced(S, A, m, acts) : [acts]),
     none ? null : kmBox];

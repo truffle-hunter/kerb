@@ -3,10 +3,11 @@
 // the event builders, and the past-tense lines Stats shows (ADR 0008). No coordinates are stored (ADR 0006).
 import { distM } from './geo.js';
 import { recommend } from './demand.js';
+import { SOONEST_MS_KM } from './farecheck.js';
 
 const MIN = 60000;
 const ms = (x) => (typeof x === 'number' ? x : Date.parse(x));
-const CHANNELS = ['hail', 'app', 'phone'];
+const CHANNELS = ['hail', 'app', 'phone', 'priced']; // priced: a trip from Where to, logged by one answer (ADR 0039)
 
 export const STILL0 = Object.freeze({ anchor: null, lastT: null, still: false });
 
@@ -14,9 +15,13 @@ export const STILL0 = Object.freeze({ anchor: null, lastT: null, still: false })
  * (accuracy <= max_accuracy_m) becomes the new anchor, a coarse one clears it. A good fix also re-anchors with no anchor
  * or at a reported speed of move_mps or more, and refreshes lastT. A tick (fix null) changes nothing. Still once still_s
  * have passed since the anchor was set, while the last good fix is at most fix_max_age_s old: a parked phone may send
- * none. */
-export function stillness(state, fix, now, P) {
+ * none. fastT is when Fare's lock last saw a fix at speed (fare.js fareLock, which believes a reported speed at any
+ * accuracy, where this rule ignores a coarse fix): an anchor set at or before it is void, so a stop is proved again
+ * from fixes after it (ADR 0034: the old anchor reopened the lock on the next speedless fix, and on a tick). A move
+ * seen only as a shift between fixes stays this rule's own business: its radius absorbs GPS jitter. */
+export function stillness(state, fix, now, P, fastT = null) {
   let { anchor, lastT } = state;
+  if (anchor && fastT != null && anchor.since <= fastT) anchor = null;
   if (fix && fix.accuracy != null) {
     const p = [fix.lon, fix.lat];
     const moved = !!anchor && distM(anchor.p, p) > P.still_m + fix.accuracy;
@@ -27,6 +32,18 @@ export function stillness(state, fix, now, P) {
   }
   const still = !!anchor && now - anchor.since >= P.still_s * 1000 && now - lastT <= P.fix_max_age_s * 1000;
   return { anchor, lastT, still };
+}
+
+/** The stop the car is in (ADR 0039): {p, since, uncertain} or null. It outlives stillness's anchor, which a parked
+ * phone's wandering can move: a new anchor within same_stop_m is the same stop, unless the lock saw the car at speed
+ * since (fastT) or a good fix puts it farther away. `gap` is the ms since the fix before this one: a stop first seen
+ * after more than fix_max_age_s without fixes (Kerb was behind the sat nav) began at some time before, so it is marked. */
+export function holdStop(held, still, fix, fastT, gap, P) {
+  const near = P.trip ? P.trip.same_stop_m : 0;
+  const left = held && ((fastT != null && fastT >= held.since)
+    || (fix && fix.accuracy <= P.max_accuracy_m && distM(held.p, [fix.lon, fix.lat]) > near + fix.accuracy));
+  if (held && !left) return held;
+  return still.anchor ? { p: still.anchor.p, since: still.anchor.since, uncertain: gap > P.fix_max_age_s * 1000 } : null;
 }
 
 /** The ledger's mode this shift, from its latest mark: a free, a hired, or a rank wait that ended in a fare. */
@@ -101,34 +118,123 @@ export function hiredEvent(t, channel, kmFromFree, near) {
   return { type: 'hired', t: isoOf(t), channel, km_from_free: kmFromFree === null ? null : half(kmFromFree), near: near.slice(0, 5) };
 }
 
-export function meterEvent(t, hires, faresEur) {
-  const h = whole(hires, 'hires'), f = whole(faresEur, 'fares_eur');
-  if (h === null && f === null) throw new Error('ledger: a meter entry needs hires or fares');
-  return { type: 'meter', t: isoOf(t), hires: h, fares_eur: f };
+/** The latest a stop can begin and still be the priced trip's end (ADR 0039), in ms. */
+export const tripLimit = (pickedAt, km, T) => ms(pickedAt) + (T.min_per_km * km + T.plus_min) * MIN;
+
+/** What one tap writes about a priced trip (ADR 0039), in time order, each marked with when it was written. The tap is
+ * his answer to the Meter box (`stop`: the stop he is in when he answers at the place, null anywhere else or when he says
+ * they went somewhere else; `sure`: he gave a meter reading, so there was a trip) or Dropped off (`freeAt`). `pickedAt`
+ * is when he picked the place, null when no trip was priced and driven.
+ * - The hire, at the pick, unless one lies between the drop-off before the pick and the next one: a hail, app or phone
+ *   tap or a rank fare is the same passenger's.
+ * - The drop-off at the stop's start, when that is after the pick and inside the time limit and none is logged since.
+ * - A drop-off tapped sooner after the pick than the trip could end is the passenger before's: it ends no trip here.
+ * - By hand past the limit, with no trip, or with the hire already there: exactly the event a tap wrote before. */
+export function tripEvents({ pickedAt, km, stop, freeAt, sure, events, waits, shift, now, near, shown, P }) {
+  const T = P.trip, plain = freeAt ? [freeEvent(freeAt, shown)] : [];
+  if (!T || !T.on || !shift || pickedAt == null) return plain;
+  const pick = ms(pickedAt), limit = tripLimit(pickedAt, km, T), soonest = pick + km * SOONEST_MS_KM;
+  if (pick < ms(shift.start) || (freeAt && (freeAt.getTime() > limit || freeAt.getTime() < soonest))) return plain;
+  const inTime = !!stop && stop.since > pick && stop.since <= limit;
+  if (!freeAt && !inTime && !sure) return [];
+  const log = dropUndone(events), marks = (type) => log.filter((e) => e.type === type).map((e) => ms(e.t));
+  const frees = marks('free'), hires = [...marks('hired'), ...waits.filter((w) => w.outcome === 'fare' && w.ended_at).map((w) => ms(w.ended_at))];
+  const from = Math.max(ms(shift.start), ...frees.filter((t) => t <= pick)), next = Math.min(Infinity, ...frees.filter((t) => t > pick && t >= soonest));
+  const at = isoOf(now), out = [];
+  if (!hires.some((t) => t >= from && t < next)) out.push({ ...hiredEvent(new Date(pick), 'priced', null, near), detected_at: at });
+  if (freeAt) return out.length ? [...out, { ...freeEvent(freeAt, shown), priced: true, detected_at: at }] : plain;
+  if (inTime && next === Infinity) {
+    out.push({ ...freeEvent(new Date(stop.since), shown), priced: true, detected_at: at, ...(stop.uncertain ? { start_uncertain: true } : {}) });
+  }
+  return out;
 }
 
-const ORDER = ['hail', 'rank', 'app', 'phone'];
+const priced = (e) => (e.type === 'free' && e.priced === true) || (e.type === 'hired' && e.channel === 'priced');
 
-/** "Your last N next fares came a median M min after the drop-off (h hail, r rank, ...)." Null under show_min. */
-export function spellsLine(spells, P) {
+/** "Not a drop-off" (ADR 0039): takes back the priced drop-off at `since` and the hire written with it, or null when the
+ * drop-off there is not a priced one. It names times, and only priced events answer to it. */
+export function undoEvent(now, events, since) {
+  const log = dropUndone(events), last = log.findLast((e) => e.type === 'free' && priced(e) && e.t === since);
+  return last ? { type: 'undo', t: isoOf(now), of: log.filter((e) => priced(e) && e.detected_at === last.detected_at).map((e) => e.t) } : null;
+}
+
+/** The log without what he took back, and without the taking back: what every reader of drop-offs and hires reads. An
+ * undo reaches only what was written before it, so the same trip logged again later stays. */
+export function dropUndone(events) {
+  const undos = events.filter((e) => e.type === 'undo');
+  if (!undos.length) return events;
+  return events.filter((e) => e.type !== 'undo' && !(priced(e) && undos.some((u) => u.of.includes(e.t) && ms(e.detected_at) <= ms(u.t))));
+}
+
+/** The meter's figures for the shift that ended at `t`; `writtenAt` when he typed them later than that. */
+export function meterEvent(t, hires, faresEur, writtenAt = null) {
+  const h = whole(hires, 'hires'), f = whole(faresEur, 'fares_eur');
+  if (h === null && f === null) throw new Error('ledger: a meter entry needs hires or fares');
+  return { type: 'meter', t: isoOf(t), hires: h, fares_eur: f, ...(writtenAt ? { detected_at: isoOf(writtenAt) } : {}) };
+}
+
+/** The meter's figures of each ended shift that has them: the latest typed for exactly its end, so one typed before Still
+ * on shift is not taken for the whole shift. */
+export function shiftFigures(shifts, events) {
+  const at = new Map();
+  for (const e of events) if (e.type === 'meter') at.set(ms(e.t), e);
+  return new Map(shifts.filter((s) => s.end && at.has(ms(s.end))).map((s) => [s, at.get(ms(s.end))]));
+}
+
+/** The last shift that ended, while it has no meter figure at its end and for showH hours after Kerb ended it (as the
+ * bar's summary), else null: a shift that ended by itself never showed End shift's boxes. */
+export function meterMissing(shifts, events, now, showH) {
+  const last = shifts.findLast((s) => s.end);
+  if (!last || now - ms(last.end_written || last.end) > showH * 60 * MIN) return null;
+  return shiftFigures([last], events).size ? null : last;
+}
+
+const ORDER = ['hail', 'rank', 'app', 'phone', 'priced'];
+
+/** "Your last N next fares came a median M min after the drop-off (h hail, r rank, ...)." Null under show_min. Then how
+ * many gaps before a priced trip countable() left out, and why (ADR 0039). */
+export function spellsLine(spells, P, leftOut = 0) {
+  const out = leftOut ? `${leftOut} gap${leftOut === 1 ? '' : 's'} before a priced trip ${leftOut === 1 ? 'is left out: it counts' : 'are left out: they count'} `
+    + `in shifts where your log holds ${Math.round(P.trip.cover * 10)} in 10 of the meter's hires.` : null;
   const hired = spells.filter((s) => s.ended === 'hired').slice(-P.last_n);
-  if (hired.length < P.show_min) return null;
+  if (hired.length < P.show_min) return out;
   const v = hired.map((s) => s.empty_min).sort((a, b) => a - b), k = v.length >> 1;
   const median = v.length % 2 ? v[k] : (v[k - 1] + v[k]) / 2;
   const by = ORDER.map((c) => [c, hired.filter((s) => s.channel === c).length]).filter(([, n]) => n > 0);
-  return `Your last ${hired.length} next fares came a median ${median < 1 ? '<1' : Math.round(median)} min after the drop-off (${by.map(([c, n]) => `${n} ${c}`).join(', ')}).`;
+  return `Your last ${hired.length} next fares came a median ${median < 1 ? '<1' : Math.round(median)} min after the drop-off (${by.map(([c, n]) => `${n} ${c}`).join(', ')}).${out ? ` ${out}` : ''}`;
 }
 
-/** "Logged x of y next fares (z%): ..." over the shifts with a meter hires figure (the latest per shift; the meter's t
- * is the shift end). A shift's first hire follows no drop-off, so y is the meter's hires less one per shift. Null when
- * no shift has a figure, or y is 0. */
-export function coverageLine(spells, events, shifts) {
+/** The latest meter hires figure of each shift that has one, by shift (the meter's t is the shift end). */
+function meteredShifts(events, shifts) {
   const metered = new Map();
   for (const e of events) {
     if (e.type !== 'meter' || e.hires === null) continue;
     const sh = shiftOf(shifts, ms(e.t));
     if (sh && (!metered.has(sh) || ms(e.t) >= ms(metered.get(sh).t))) metered.set(sh, e);
   }
+  return metered;
+}
+
+/** The spells a median, or ADR 0030's cap, may count (ADR 0039 rule 8). A fare he neither priced nor tapped makes the gap
+ * before the next priced trip too long, so a spell ended by one counts only in a shift where the log holds at least
+ * trip.cover of the next fares the meter counted. Every other spell stays. */
+export function countable(spells, events, shifts, P) {
+  const isPriced = (s) => s.ended === 'hired' && s.channel === 'priced';
+  if (!spells.some(isPriced)) return spells;
+  const metered = meteredShifts(events, shifts), logged = new Map();
+  for (const s of spells) {
+    const sh = s.ended === 'hired' && shiftOf(shifts, ms(s.hired_at));
+    if (sh) logged.set(sh, (logged.get(sh) || 0) + 1);
+  }
+  const full = (sh) => metered.has(sh) && metered.get(sh).hires > 1 && logged.get(sh) >= P.trip.cover * (metered.get(sh).hires - 1);
+  return spells.filter((s) => !isPriced(s) || full(shiftOf(shifts, ms(s.hired_at))));
+}
+
+/** "Logged x of y next fares (z%): ..." over the shifts with a meter hires figure (the latest per shift; the meter's t
+ * is the shift end). A shift's first hire follows no drop-off, so y is the meter's hires less one per shift. Null when
+ * no shift has a figure, or y is 0. */
+export function coverageLine(spells, events, shifts) {
+  const metered = meteredShifts(events, shifts);
   const figs = [...metered.values()];
   const H = figs.reduce((n, e) => n + e.hires, 0), y = figs.reduce((n, e) => n + Math.max(0, e.hires - 1), 0);
   if (!y) return null;
@@ -159,3 +265,9 @@ export function nearIds(stands, p, m) {
 
 /** A meter box's text as a whole number of at least 0, or null (empty or unreadable: ignored, ADR 0029). */
 export const meterInput = (text) => (/^\d+$/.test(String(text).trim()) ? Number(String(text).trim()) : null);
+/** The fares box in whole euro: the meter shows cents, so "212.50" and "212,5" are read and rounded. "1,010" is not: it
+ * could be a thousand or a slip. */
+export function meterEuro(text) {
+  const m = /^\s*€?\s*(\d+)(?:[.,](\d{1,2}))?\s*$/.exec(String(text));
+  return m ? Math.round(Number(`${m[1]}.${m[2] || 0}`)) : null;
+}

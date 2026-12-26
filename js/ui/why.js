@@ -1,7 +1,7 @@
 // "Why this rank?" (ADR 0013, spec docs/superpowers/specs/2026-11-15-kerb-why-design.md §2-3): a bottom sheet with every
 // reason Kerb picked a stand. It maps explain() onto nodes and does no arithmetic of its own.
 import { h, legalLine } from './dom.js';
-import { explain } from '../engine/explain.js';
+import { explain, proofLine } from '../engine/explain.js';
 import { ownHistory, historyLine } from '../engine/history.js';
 
 const WORDS = ['none', 'one', 'two', 'three', 'four', 'five', 'six'];
@@ -29,6 +29,7 @@ function reasons(S, e, switchBtn) {
     e.versus.length ? [h('h3', {}, 'Against the others'), e.versus.map((v) => h('p', { 'data-test': 'why-vs' }, v.text))] : null,
     hist ? [h('h3', {}, 'Your waits here'), h('p', { 'data-test': 'why-history' }, hist),
       h('p', { class: 'note' }, 'Shown for you; not part of the demand guess.')] : null,
+    h('p', { class: 'note', 'data-test': 'why-proof' }, proofLine(S.data.params.proof)), // ADR 0038
     honest(),
   ];
 }

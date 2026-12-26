@@ -1,3 +1,5 @@
+import { cleanPhone } from './phonelog.js';
+
 // Backup and restore (ADR 0008). The scoring export (schema kerb-log/1) doubles as the backup. Restore adds the
 // file's events that this phone doesn't already have, so restoring the same file twice changes nothing.
 
@@ -24,11 +26,47 @@ export function parseBackup(text) {
       .map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v === null || ['string', 'boolean'].includes(typeof v) || Number.isFinite(v)))),
     // ADR 0031: receipts he typed in, beside the log; older backups have none; only a receipt's own fields come in
     receipts: (Array.isArray(data.fares && data.fares.receipts) ? data.fares.receipts : []).filter(validReceipt)
-      .map((r) => Object.fromEntries(RECEIPT_KEYS.filter((k) => r[k] != null).map((k) => [k, r[k]]))) };
+      .map((r) => Object.fromEntries(RECEIPT_KEYS.filter((k) => r[k] != null).map((k) => [k, r[k]]))),
+    phone: cleanPhone(data.phone), // K5 (ADR 0035): the shift file; only its own keys and numbers come in
+    // K4: "Meter?" readings, in their own list; only a reading's own keys come in, so no place ever does (design §9)
+    checks: (Array.isArray(data.fares && data.fares.checks) ? data.fares.checks : []).filter(validFareCheck)
+      .map((r) => Object.fromEntries(CHECK_KEYS.filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))) };
+}
+
+const CHECK_KEYS = ['kind', 't', 'km', 'rate', 'order', 'floor', 'low', 'high', 'shown', 'extras_cents', 'tolls_cents',
+  'meter_cents', 'changed', 'skipped'];
+const cents = (v) => Number.isInteger(v) && v >= 0;
+// the rate line and the order as fare.js writes them (rateLine; S.I. numbers), so no other text rides in a reading
+const RATE = /^(?:(?:Standard|Premium|Special) rate|(?:(?:Standard|Premium|Special) till \d{2}:\d{2}, then )+(?:Standard|Premium|Special))$/;
+const ORDER = /^S\.I\. \d{1,4}\/\d{4}$/;
+
+/** A "Meter?" reading (K4, design §8): {kind: 'fare_check', t, km, rate, order, floor, low, high, shown,
+ * extras_cents, tolls_cents, meter_cents (null when skipped), changed, skipped?}: Kerb's own range in whole euros,
+ * low to high, km over 0 and up to 300. No place is ever part of one. */
+export function validFareCheck(r) {
+  if (!r || typeof r !== 'object' || r.kind !== 'fare_check' || Number.isNaN(when(r.t))) return false;
+  if (!(Number.isInteger(r.km * 2) && r.km > 0 && r.km <= 300)) return false; // to the half km, as frozen
+  if (![r.floor, r.low, r.high].every(Number.isInteger) || r.low > r.high || !['guess', 'checked', 'floor'].includes(r.shown)) return false;
+  if (!cents(r.extras_cents) || !cents(r.tolls_cents) || !(r.meter_cents === null || cents(r.meter_cents))) return false;
+  if (!(r.skipped === undefined || (r.skipped === true && r.meter_cents === null))) return false;
+  return typeof r.changed === 'boolean' && (r.rate == null || (typeof r.rate === 'string' && RATE.test(r.rate)))
+    && (r.order == null || (typeof r.order === 'string' && ORDER.test(r.order)));
+}
+
+/** Two phones' readings merged (K4), as mergeArrival: each once, in time order (stable), the newest 2000 kept. */
+export function mergeChecks(local, incoming) {
+  const seen = new Set(), out = [];
+  for (const r of [...(local || []), ...(incoming || [])]) {
+    const k = canon(r);
+    if (!seen.has(k)) { seen.add(k); out.push(r); }
+  }
+  return out.sort((a, b) => Date.parse(a.t) - Date.parse(b.t)).slice(-2000);
 }
 
 const RECEIPT_KEYS = ['kind', 't', 'start', 'km', 'fare_cents', 'end'];
-const when = (v) => (typeof v === 'string' ? Date.parse(v) : NaN);
+// K4 review: only the UTC form Kerb writes (toISOString); Date.parse alone takes text around a date
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const when = (v) => (typeof v === 'string' && ISO.test(v) ? Date.parse(v) : NaN);
 
 /** A receipt (ADR 0031, design §8): {kind: 'receipt', t, start, km, fare_cents, end?}: km over 0 and up to 300 (By km's
  * cap), the fare in whole cents, the finish (if given) not before the start. No place is ever part of one. */
@@ -112,7 +150,7 @@ export function mergeEvents(local, incoming, { localDevice = null, fileDevice = 
  * resumed weeks later. Only for restore: on the phone, the open wait is the one being timed.
  */
 // ADR 0029: the Next fare ledger's events, written only with the logger idle, so never part of a wait
-const LEDGER = new Set(['free', 'hired', 'meter']);
+const LEDGER = new Set(['free', 'hired', 'meter', 'undo']);
 
 export function closeDanglingWaits(events) {
   const out = [];
