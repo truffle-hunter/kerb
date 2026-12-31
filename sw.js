@@ -170,7 +170,7 @@ const HASHES = {
 "data/events.json": "156a81cc5d2c65ca",
 "data/graph.json": "4a1f08da17f018ac",
 "data/mapctx.json": "2c4d8ecc0566d979",
-"data/meta.json": "0faccf5bb41e9ccf",
+"data/meta.json": "bcb85cf428331cb9",
 "data/params.json": "f401c33b4ea1a5f7",
 "data/places.json": "7b53ff6038f78d06",
 "data/roads.json": "b334525b3dffdb77",
